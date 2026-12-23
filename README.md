@@ -1,6 +1,6 @@
 # Wärmepumpenansicht für IP-Symcon
 
-Kachel mit drei Ansichten: **Haus**, **Ring** und **Räume**. Version 0.1.1, ab IP-Symcon 8.1.
+Kachel mit drei Ansichten: **Haus**, **Ring** und **Räume**. Version 0.1.2, ab IP-Symcon 8.1.
 
 Das Modul zeigt vorhandene Variablen an und schaltet Sollwerte und Flüsterbetrieb über deren Aktion. Es spricht nicht selbst mit Shelly, Faikout oder Onecta.
 
@@ -22,7 +22,7 @@ Nach dem Anlegen ist der Testbetrieb an. Die Kachel zeigt Beispielwerte, und **e
 
 ## Variablen eintragen
 
-Alle Felder sind freiwillig. Was fehlt, erscheint als Strich. Die Zuordnung steht im Formular in einer Tabelle: Zeile bearbeiten, Variable auswählen, übernehmen. Zeilen mit einem Problem sind rot.
+Alle Felder sind freiwillig. Was fehlt, erscheint als Strich.
 
 | Feld | Quelle | Hinweis |
 |---|---|---|
@@ -70,6 +70,11 @@ Verlauf und Jahresarbeitszahl.
 
 ## Änderungen
 
+**0.1.2**
+- Formular wieder mit aufklappbaren Bereichen wie in 0.1. Zuordnungen aus 0.1 und 0.1.1 bleiben erhalten.
+- Das Modul meldet verknüpfte Variablen nicht mehr als Referenz an, um das Übernehmen zu beschleunigen. Symcon zeigt bei den Variablen deshalb nicht an, dass die Kachel sie nutzt.
+- Geleerte Auswahlfelder werden nicht mehr als fehlende Variable gemeldet.
+
 **0.1.1**
-- Formular: eine Tabelle statt 25 einzelner Auswahlfelder, weil das Übernehmen mit vielen offenen Feldern sehr lange dauerte. Zuordnungen aus 0.1 bleiben erhalten.
+- Tabelle statt einzelner Auswahlfelder (in 0.1.2 zurückgenommen).
 - Das Modul erscheint nur noch einmal in der Instanzauswahl.
