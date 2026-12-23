@@ -1,0 +1,12 @@
+{
+    "id": "{062608E3-B541-4DF3-B337-64D39B11A37B}",
+    "author": "ChrischanByteBard",
+    "name": "Waermepumpenansicht",
+    "url": "https://github.com/ChrischanByteBard/symcon-waermepumpen-visualisierung",
+    "compatibility": {
+        "version": "8.1"
+    },
+    "version": "0.1",
+    "build": 1,
+    "date": 1798020000
+}

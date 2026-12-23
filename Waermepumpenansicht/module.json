@@ -1,0 +1,12 @@
+{
+    "id": "{C22522A6-2AD2-43A2-BEE7-D489360CFCB5}",
+    "name": "Waermepumpenansicht",
+    "type": 3,
+    "vendor": "",
+    "aliases": ["Wärmepumpenansicht", "Wärmepumpe Kachel"],
+    "url": "https://github.com/ChrischanByteBard/symcon-waermepumpen-visualisierung",
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "WPA"
+}
