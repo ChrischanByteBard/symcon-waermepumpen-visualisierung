@@ -3,7 +3,7 @@
     "name": "Waermepumpenansicht",
     "type": 3,
     "vendor": "",
-    "aliases": ["Wärmepumpenansicht", "Wärmepumpe Kachel"],
+    "aliases": ["Wärmepumpenansicht"],
     "url": "https://github.com/ChrischanByteBard/symcon-waermepumpen-visualisierung",
     "parentRequirements": [],
     "childRequirements": [],
