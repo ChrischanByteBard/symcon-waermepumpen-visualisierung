@@ -1,6 +1,6 @@
 # Wärmepumpenansicht für IP-Symcon
 
-Kachel mit drei Ansichten: **Haus**, **Ring** und **Räume**. Version 0.1.2, ab IP-Symcon 8.1.
+Kachel mit drei Ansichten: **Haus**, **Ring** und **Räume**. Version 0.1.3, ab IP-Symcon 8.1.
 
 Das Modul zeigt vorhandene Variablen an und schaltet Sollwerte und Flüsterbetrieb über deren Aktion. Es spricht nicht selbst mit Shelly, Faikout oder Onecta.
 
@@ -69,6 +69,10 @@ Wärmemenge heute geteilt durch Strom heute, beides aus dem Archiv und höchsten
 Verlauf und Jahresarbeitszahl.
 
 ## Änderungen
+
+**0.1.3**
+- Behebt das minutenlange Übernehmen: Die Felder sind jetzt allgemeine Objekt-Auswahlfelder. Variablen-Auswahlfelder ließen die Konsole bei jeder Live-Meldung alle Objekte durchsuchen, was den Browser bei vielen Feldern und Meldungen blockiert hat. Ist keine Variable gewählt, weist das Formular darauf hin.
+- Verknüpfte Variablen sind wieder als Referenz angemeldet. Symcon zeigt dadurch an, dass die Kachel sie nutzt.
 
 **0.1.2**
 - Formular wieder mit aufklappbaren Bereichen wie in 0.1. Zuordnungen aus 0.1 und 0.1.1 bleiben erhalten.
