@@ -1,2 +1,69 @@
-# symcon-waermepumpen-visualisierung
-IP-Symcon-Modul: Kachel für Wärmepumpen mit Haus-, Ring- und Raumansicht, Betriebsstatus und Arbeitszahl
+# Wärmepumpenansicht für IP-Symcon
+
+Kachel mit drei Ansichten: **Haus**, **Ring** und **Räume**. Version 0.1, ab IP-Symcon 8.1.
+
+Das Modul zeigt vorhandene Variablen an und schaltet Sollwerte und Flüsterbetrieb über deren Aktion. Es spricht nicht selbst mit Shelly, Faikout oder Onecta.
+
+## Installation
+
+**Über GitHub (empfohlen):** Unter *Kern Instanzen > Modules* diese Adresse hinzufügen:
+
+```
+https://github.com/ChrischanByteBard/symcon-waermepumpen-visualisierung
+```
+
+**Lokal:** Den Inhalt dieses Repositorys als Ordner `symcon-waermepumpen-visualisierung` in den Ordner `modules` von IP-Symcon kopieren und den Symcon-Dienst neu starten.
+
+Danach eine Instanz **Waermepumpenansicht** anlegen und sie in die Kachel-Visualisierung aufnehmen. Große Kacheln zeigen alles, sehr kleine nur Gerät, Status und Außentemperatur.
+
+## Testbetrieb
+
+Nach dem Anlegen ist der Testbetrieb an. Die Kachel zeigt Beispielwerte, und **es wird nichts geschaltet**. Den Status schaltest du über die Knöpfe unten im Formular oder über die Variable *Status* um.
+
+## Variablen eintragen
+
+Alle Felder sind freiwillig. Was fehlt, erscheint als Strich.
+
+| Feld | Quelle | Hinweis |
+|---|---|---|
+| Wirkleistung | Shelly, 59899 | schon vorhanden |
+| Stromzähler | Shelly, 17550 | vorher prüfen, ob der Kanal stimmt; als Zähler loggen |
+| Messgerät erreichbar | Shelly, 12642 | bei „Offline“ zeigt die Kachel „Keine Daten“ |
+| Außentemperatur | Faikout oder vorhandener Fühler | |
+| Verdichter | Faikout, `comp` | geht vor Wirkleistung |
+| Raumtemperatur, Soll, Ein, Betriebsart | Faikout je Raum | Soll braucht eine Aktion |
+| Wärmemenge | noch offen | in kWh, als Zähler loggen |
+
+Der Schalter *Testbetrieb* muss aus sein, damit echte Werte erscheinen. Fehler wie doppelte Variablen, fehlende Aktionen oder fehlendes Zähler-Logging stehen oben im Formular.
+
+## So entsteht der Status
+
+Der erste zutreffende Punkt gilt:
+
+1. Messgerät nicht erreichbar, Werte veraltet oder weder Verdichter noch Leistung eingetragen: **Keine Daten**
+2. Störungsvariable gesetzt: **Störung**
+3. Abtauvariable gesetzt: **Taut ab**
+4. Verdichter steht oder Leistung unter der Schwelle: **Standby**
+5. Ein eingeschaltetes Innengerät heizt: **Heizt**, bei aktivierter Herleitung und kaltem Wärmetauscher **Taut ab**
+6. Ein eingeschaltetes Innengerät kühlt: **Kühlt**
+7. Betriebsart unbekannt: **Läuft**
+
+Die Werte für Heizen und Kühlen (`H` und `C`) sind einstellbar. Die Herleitung des Abtauens ist aus, bis sie an der Anlage geprüft ist.
+
+Die Variable *Status* lässt sich loggen und weiterverwenden:
+0 Keine Daten, 1 Standby, 2 Heizt, 3 Kühlt, 4 Taut ab, 5 Störung, 6 Läuft.
+
+## Arbeitszahl
+
+Wärmemenge heute geteilt durch Strom heute, beides aus dem Archiv und höchstens einmal pro Minute gelesen. Wird an einem Tag geheizt und gekühlt, zeigt die Kachel keine Arbeitszahl, weil sich der Strom nicht aufteilen lässt.
+
+## Bedienung
+
+- Mehrere schnelle Tipps auf + oder − werden zu einem Schaltbefehl zusammengefasst.
+- Bestätigt die Anlage den Sollwert nicht innerhalb von 8 Sekunden, springt die Anzeige auf den echten Wert zurück.
+- Jedes Gerät merkt sich, ob zuletzt Haus oder Ring gewählt war.
+- Ins Log kommen nur Fehler.
+
+## Noch nicht enthalten
+
+Verlauf und Jahresarbeitszahl.

@@ -1,0 +1,309 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+html, body { height: 100%; }
+body { overflow: hidden; }
+#wp { position: relative; overflow-x: hidden; overflow-y: auto; font-family: Poppins, system-ui, sans-serif; line-height: 1.3; font-variant-numeric: tabular-nums; -webkit-tap-highlight-color: transparent; }
+#wp * { box-sizing: border-box; }
+#wp button { font: inherit; color: inherit; border: 0; padding: 0; margin: 0; background: none; cursor: pointer; }
+#wp button:disabled { cursor: default; opacity: .45; }
+#wp button:focus-visible { outline: 3px solid #2f86dc; outline-offset: 2px; }
+#wp svg { display: block; }
+.b { position: relative; margin: 0 auto; }
+.reihe { display: flex; align-items: center; }
+.punkt { display: inline-block; border-radius: 50%; flex: none; }
+.pille { display: inline-flex; align-items: center; white-space: nowrap; font-weight: 600; }
+@keyframes wpDreh { to { transform: rotate(360deg); } }
+@keyframes wpLuft { 0% { transform: translateX(-10px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateX(14px); opacity: 0; } }
+@keyframes wpDampf { 0% { transform: translateY(8px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(-12px); opacity: 0; } }
+.rad { transform-box: view-box; animation: wpDreh 3.5s linear infinite; }
+.luft { animation: wpLuft 3s ease-in-out infinite; }
+.dampf { animation: wpDampf 3.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .rad, .luft, .dampf { animation: none; } }
+</style>
+<div id="wp"></div>
+<script>
+(function () {
+  'use strict';
+
+  var FARBE = { unbekannt: '#8593a1', standby: '#8593a1', heizen: '#e8762f', kuehlen: '#2f86dc', abtauen: '#2a9d94', stoerung: '#c8322b', laeuft: '#2a9d94' };
+  var HIMMEL = { unbekannt: '#dde2e6', standby: '#d6e6dd', heizen: '#d5e3ee', kuehlen: '#f5e3bd', abtauen: '#c9d5df', stoerung: '#d5e3ee', laeuft: '#d5e3ee' };
+  var WARM = ['#ffd29a', '#ffcf93', '#ffe9cc'], KUEHL = ['#cfe4f6', '#d8e9f7', '#b9daf4'], GRAU = ['#e6eaee', '#e6eaee', '#eef1f4'], BLASS = ['#ffe3bd', '#ffe0b6', '#fff1de'];
+
+  var root = document.getElementById('wp');
+  var d = null;            // letzter Stand vom Modul
+  var ansicht = null;      // haus | ring | raeume
+  var herkunft = 'haus';
+  var gewaehlt = -1;
+  var aufbau = '';         // Kennung des gezeichneten Aufbaus, damit Animationen bei neuen Werten weiterlaufen
+  var offen = {};          // noch nicht bestätigte Sollwerte je Raum
+  var U = 1;
+
+  function merken(v) { try { localStorage.setItem('wpAnsicht', v); } catch (e) { /* nur Komfort */ } }
+  function gemerkt() { try { return localStorage.getItem('wpAnsicht'); } catch (e) { return null; } }
+  function u(n) { return (n * U).toFixed(2) + 'px'; }
+  function zahl(w) { return w === null || w === undefined ? '–' : w.toFixed(1).replace('.', ',').replace('-', '−'); }
+  function grad(w) { return w === null || w === undefined ? '–' : zahl(w) + '°'; }
+  function soll(i) { return offen[i] ? offen[i].wert : d.raeume[i].soll; }
+
+  // Nachricht vom Modul
+  window.handleMessage = function (nachricht) {
+    d = typeof nachricht === 'string' ? JSON.parse(nachricht) : nachricht;
+    if (ansicht === null) {
+      var v = gemerkt();
+      ansicht = v === 'haus' || v === 'ring' ? v : (d.start === 'ring' ? 'ring' : 'haus');
+    }
+    Object.keys(offen).forEach(function (i) {
+      if (!offen[i].timer && d.raeume[i].soll === offen[i].wert) { clearTimeout(offen[i].ablauf); delete offen[i]; }
+    });
+    zeichnen();
+  };
+
+  // Mehrere schnelle Tipps werden zu einem Schaltbefehl zusammengefasst
+  function verstellen(i, richtung) {
+    var r = d.raeume[i], alt = soll(i);
+    if (!r.bedienbar || alt === null) { return; }
+    var neu = Math.min(d.sollMax, Math.max(d.sollMin, alt + richtung * r.schritt));
+    if (offen[i]) { clearTimeout(offen[i].timer); clearTimeout(offen[i].ablauf); }
+    offen[i] = { wert: neu };
+    gewaehlt = i;
+    offen[i].timer = setTimeout(function () {
+      offen[i].timer = null;
+      requestAction('Soll' + i, neu);
+      // Kommt keine Bestätigung, zeigt die Kachel wieder den echten Wert
+      offen[i].ablauf = setTimeout(function () { delete offen[i]; zeichnen(); }, 8000);
+    }, 700);
+    zeichnen();
+  }
+
+  function gehe(v, raum) {
+    if (v === 'raeume') { herkunft = ansicht; gewaehlt = raum; } else { merken(v); }
+    ansicht = v;
+    root.scrollTop = 0;
+    zeichnen();
+  }
+
+  root.addEventListener('click', function (e) {
+    var k = e.target.closest('[data-tu]');
+    if (!k || k.disabled) { return; }
+    var tu = k.getAttribute('data-tu').split(':');
+    if (tu[0] === 'raum') { gehe('raeume', +tu[1]); }
+    else if (tu[0] === 'gehe') { gehe(tu[1]); }
+    else if (tu[0] === 'zurueck') { gehe(herkunft); }
+    else if (tu[0] === 'soll') { verstellen(+tu[1], +tu[2]); }
+    else if (tu[0] === 'fluester') { requestAction('Fluester', !d.fluester); }
+  });
+
+  function groesse() {
+    var s = getComputedStyle(document.body);
+    return {
+      w: Math.max(80, window.innerWidth - parseFloat(s.marginLeft) - parseFloat(s.marginRight) - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)),
+      h: Math.max(60, window.innerHeight - parseFloat(s.marginTop) - parseFloat(s.marginBottom) - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom))
+    };
+  }
+
+  function dunkel() { return ansicht === 'ring' || (ansicht === 'raeume' && herkunft === 'ring'); }
+
+  function thema() {
+    return dunkel()
+      ? { bg: '#131a22', ink: '#f1f4f7', matt: '#b4c0cc', kachel: '#212c38', knopf: '#3a4858', seg: '#26323f', an: '#f1f4f7', anInk: '#131a22' }
+      : { bg: ansicht === 'raeume' ? '#e3ebf2' : HIMMEL[d.status], ink: '#1d2a38', matt: '#4a5a6a', kachel: '#ffffff', knopf: '#e3ebf2', seg: '#ffffff', an: '#24364a', anInk: '#ffffff' };
+  }
+
+  function pille(bg, hoehe, schrift) {
+    return '<span class="pille" style="height:' + u(hoehe) + ';padding:0 ' + u(schrift * .9) + ';gap:' + u(schrift * .5) + ';border-radius:' + u(hoehe / 2) + ';font-size:' + u(schrift) + ';background:' + bg + '">' + punkt(schrift * .7) + '<span data-t="label"></span></span>';
+  }
+  function punkt(g) { return '<span class="punkt" style="width:' + u(g) + ';height:' + u(g) + ';background:' + FARBE[d.status] + '"></span>'; }
+
+  function umschalter(t, hoehe, schrift) {
+    function k(v, name) {
+      var an = ansicht === v;
+      return '<button type="button" data-tu="gehe:' + v + '" aria-pressed="' + an + '" style="height:' + u(hoehe) + ';padding:0 ' + u(schrift * 1.1) + ';border-radius:' + u(hoehe / 2) + ';font-size:' + u(schrift) + ';font-weight:600;background:' + (an ? t.an : 'transparent') + ';color:' + (an ? t.anInk : t.ink) + '">' + name + '</button>';
+    }
+    return '<div style="display:flex;gap:' + u(4) + ';padding:' + u(4) + ';border-radius:' + u(hoehe / 2 + 4) + ';background:' + t.seg + '">' + k('haus', 'Haus') + k('ring', 'Ring') + '</div>';
+  }
+
+  // ------------------------------------------------------------ Außengerät und Haus
+  var RADPFAD = 'M906 515 C900 500 904 492 912 490 C916 500 912 508 906 515 C921 511 929 515 931 523 C921 527 912 522 906 515 C911 530 906 538 898 540 C895 530 899 521 906 515 C891 519 884 514 882 506 C892 503 901 508 906 515 Z';
+
+  function geraet() {
+    var laeuft = d.status === 'heizen' || d.status === 'kuehlen' || d.status === 'laeuft';
+    var s = '<rect x="862" y="478" width="104" height="74" rx="8" fill="#f7f9fb"/><rect x="874" y="552" width="14" height="8" fill="#5b6b7d"/><rect x="940" y="552" width="14" height="8" fill="#5b6b7d"/>' +
+      '<circle cx="906" cy="515" r="28" fill="#c3cfda"/><g class="' + (laeuft ? 'rad' : '') + '" style="transform-origin:906px 515px"><path d="' + RADPFAD + '" fill="#3b4c60"/></g><circle cx="906" cy="515" r="4" fill="#f7f9fb"/>' +
+      '<path d="M944 494H956M944 502H956M944 510H956" stroke="#9fadba" stroke-width="2.5" stroke-linecap="round"/>';
+    if (laeuft) {
+      s += '<g fill="none" stroke="' + (d.status === 'kuehlen' ? '#e8934f' : '#ffffff') + '" stroke-width="4" stroke-linecap="round">';
+      [496, 515, 534].forEach(function (y, i) { s += '<path class="luft" style="animation-delay:' + i * .5 + 's" d="M978 ' + y + 'q8 -6 16 0t16 0"/>'; });
+      s += '</g>';
+    }
+    if (d.status === 'abtauen') {
+      s += '<path d="M862 492V486Q862 478 870 478H958Q966 478 966 486V492L958 499L949 490L938 501L926 490L914 500L901 490L889 501L877 490L868 498Z" fill="#a9d3ee"/><g fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round">';
+      [888, 914, 940].forEach(function (x, i) { s += '<path class="dampf" style="animation-delay:' + i * .6 + 's" d="M' + x + ' 468q-6 -7 0 -13t0 -13"/>'; });
+      s += '</g>';
+    }
+    if (d.status === 'stoerung') {
+      s += '<circle cx="962" cy="480" r="14" fill="#c8322b"/><path d="M962 473V481M962 487V487.1" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round"/>';
+    }
+    return s;
+  }
+
+  function hausbild(kasten, breite, hoehe) {
+    var c = d.status === 'kuehlen' ? KUEHL : d.status === 'stoerung' ? BLASS : d.status === 'unbekannt' ? GRAU : WARM;
+    c = c.map(function (f, i) { return d.raeume[i].ist === null ? GRAU[i] : f; });
+    return '<svg viewBox="' + kasten + '" width="' + (breite * U).toFixed(2) + '" height="' + (hoehe * U).toFixed(2) + '" aria-hidden="true">' +
+      '<path d="M446 108H482V173L446 202Z" fill="#5b6b7d"/><path d="M360 273L600 78L840 273V560H360Z" fill="#ffffff"/>' +
+      '<path d="M322 304L600 76L878 304" fill="none" stroke="#3b4c60" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M376 352V298L600 114L824 298V352Z" fill="' + c[0] + '"/><rect x="376" y="364" width="264" height="184" fill="' + c[1] + '"/><rect x="652" y="364" width="172" height="184" fill="' + c[2] + '"/>' + geraet() + '</svg>';
+  }
+
+  // Raumflächen im Haus: Koordinaten der Zeichnung, f = Maßstab, x0/y0 = Ausschnitt
+  function hausRaeume(f, x0, y0, gross, klein, name) {
+    return [[480, 200, 240, 150, gross], [380, 368, 256, 176, gross], [652, 368, 172, 176, klein]].map(function (r, i) {
+      return '<button type="button" data-tu="raum:' + i + '" style="position:absolute;left:' + u((r[0] - x0) * f) + ';top:' + u((r[1] - y0) * f) + ';width:' + u(r[2] * f) + ';height:' + u(r[3] * f) + ';color:#2a2118;text-align:center">' +
+        '<span data-t="ist' + i + '" style="display:block;font-size:' + u(r[4]) + ';font-weight:500;line-height:1.15"></span><span data-t="name' + i + '" style="display:block;font-size:' + u(name) + ';font-weight:500;overflow:hidden;text-overflow:ellipsis"></span></button>';
+    }).join('');
+  }
+
+  function hausBreit(t) {
+    return '<div class="b" style="width:' + u(1024) + ';height:' + u(680) + '"><div style="position:absolute;left:0;top:0">' + hausbild('0 0 1024 680', 1024, 680) + '</div>' +
+      (d.titel ? '<div style="position:absolute;left:' + u(40) + ';top:' + u(34) + ';font-size:' + u(22) + ';font-weight:600">Wärmepumpe</div>' : '') +
+      '<div style="position:absolute;left:' + u(40) + ';top:' + u(88) + '"><div data-t="aussen" style="font-size:' + u(68) + ';font-weight:500;line-height:1.15"></div><div style="font-size:' + u(17) + '">draußen</div></div>' +
+      '<div style="position:absolute;right:' + u(32) + ';top:' + u(28) + '">' + umschalter(t, 44, 17) + '</div>' +
+      '<div style="position:absolute;left:' + u(844) + ';top:' + u(392) + ';width:' + u(176) + ';display:flex;justify-content:center">' + pille('#ffffff', 38, 17) + '</div>' +
+      hausRaeume(1, 0, 0, 58, 46, 17) +
+      '<div data-t="zeile" style="position:absolute;left:' + u(40) + ';right:' + u(40) + ';top:' + u(560) + ';height:' + u(120) + ';display:flex;align-items:center;color:#ffffff;font-size:' + u(25) + ';font-weight:500"></div></div>';
+  }
+
+  function hausSchmal(t) {
+    var f = 390 / 724;
+    return '<div class="b" style="flex:1;display:flex;flex-direction:column;width:' + u(390) + '"><div class="reihe" style="justify-content:space-between;padding:' + u(14) + ' ' + u(16) + ' ' + u(6) + '">' +
+      '<div class="reihe" style="gap:' + u(10) + '"><span data-t="aussen" style="font-size:' + u(38) + ';font-weight:500;line-height:1.1"></span><span style="font-size:' + u(14) + '">draußen</span></div>' + umschalter(t, 40, 15) + '</div>' +
+      '<div style="position:relative;margin-top:auto">' + hausbild('300 60 724 500', 390, 500 * f) + hausRaeume(f, 300, 60, 33, 26, 12) +
+      '<div style="position:absolute;right:' + u(6) + ';top:' + u(168) + '">' + pille('#ffffff', 30, 13) + '</div></div></div>';
+  }
+
+  // ------------------------------------------------------------ Ring
+  function ringbild(g) {
+    var teil = d.az === null ? 0 : Math.min(.94, Math.max(.06, d.kaelte ? d.strom / (d.strom + d.nutzen) : d.strom / d.nutzen));
+    var p = Math.round(teil * 1000), farbe = d.kaelte ? '#7fd6cf' : '#f08a4b';
+    function kreis(f, strich, versatz) {
+      return '<circle cx="200" cy="200" r="178" fill="none" stroke="' + f + '" stroke-width="30" pathLength="1000"' + (strich ? ' stroke-dasharray="' + strich + '" stroke-dashoffset="' + versatz + '"' : '') + ' transform="rotate(-90 200 200)"/>';
+    }
+    var s = d.az === null ? kreis('#334150') : kreis(farbe, (988 - p) + ' ' + (12 + p), -(p + 6)) + kreis('#58a9f7', (p - 12) + ' ' + (1012 - p), -6);
+    return '<div style="position:relative;width:' + u(g) + ';height:' + u(g) + '"><svg viewBox="0 0 400 400" width="' + (g * U).toFixed(2) + '" height="' + (g * U).toFixed(2) + '" aria-hidden="true">' + s + '</svg>' +
+      '<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center"><div data-t="az" style="font-size:' + u(g * .27) + ';font-weight:500;line-height:1.1"></div><div data-t="ringtext" style="font-size:' + u(Math.max(13, g * .045)) + ';color:#c3ced9;white-space:pre-line"></div></div></div>';
+  }
+  function legende(schrift) {
+    if (d.strom === null) { return ''; }
+    function e(f, k) { return '<span class="reihe" style="gap:' + u(8) + '"><span class="punkt" style="width:' + u(12) + ';height:' + u(12) + ';background:' + f + '"></span><span data-t="' + k + '"></span></span>'; }
+    return '<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:' + u(4) + ' ' + u(22) + ';font-size:' + u(schrift) + ';white-space:nowrap">' + e('#58a9f7', 'strom') + (d.az === null ? '' : e(d.kaelte ? '#7fd6cf' : '#f08a4b', 'umwelt')) + '</div>';
+  }
+  function ringListe(hoehe, name, wert) {
+    var pfeil = '<svg viewBox="0 0 12 20" width="' + (12 * U).toFixed(2) + '" height="' + (20 * U).toFixed(2) + '" aria-hidden="true"><path d="M2 2L10 10L2 18" fill="none" stroke="#8fa0b0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    return [0, 1, 2].map(function (i) {
+      return '<button type="button" class="reihe" data-tu="raum:' + i + '" style="width:100%;height:' + u(hoehe) + ';gap:' + u(18) + ';border-bottom:1px solid #334150;text-align:left"><span data-t="name' + i + '" style="flex:1;font-size:' + u(name) + ';font-weight:500"></span><span data-t="ist' + i + '" style="font-size:' + u(wert) + ';font-weight:500;line-height:1"></span>' + pfeil + '</button>';
+    }).join('') + '<div class="reihe" style="height:' + u(hoehe) + ';justify-content:space-between;color:#aebbc8;padding-right:' + u(30) + '"><span style="font-size:' + u(name) + ';font-weight:500">Draußen</span><span data-t="aussen" style="font-size:' + u(wert) + ';font-weight:500;line-height:1"></span></div>';
+  }
+  function ringBreit(t) {
+    return '<div class="b" style="width:' + u(1024) + ';height:' + u(680) + ';padding:' + u(28) + ' ' + u(32) + ' 0 ' + u(48) + '"><div class="reihe" style="justify-content:space-between;height:' + u(52) + '"><div class="reihe" style="gap:' + u(18) + '">' + (d.titel ? '<span style="font-size:' + u(22) + ';font-weight:600">Wärmepumpe</span>' : '') + pille(t.seg, 38, 17) + '</div>' + umschalter(t, 44, 17) + '</div>' +
+      '<div style="display:flex;gap:' + u(72) + ';margin-top:' + u(36) + '"><div style="width:' + u(420) + ';display:flex;flex-direction:column;align-items:center;gap:' + u(24) + '">' + ringbild(400) + legende(17) + '</div><div style="flex:1;padding-right:' + u(16) + '">' + ringListe(114, 20, 48) + '</div></div></div>';
+  }
+  function ringSchmal(t) {
+    return '<div class="b" style="width:' + u(390) + ';padding:' + u(14) + ' ' + u(16) + '"><div class="reihe" style="justify-content:space-between">' + pille(t.seg, 34, 14) + umschalter(t, 40, 15) + '</div>' +
+      '<div style="display:flex;flex-direction:column;align-items:center;gap:' + u(12) + ';margin:' + u(16) + ' 0 ' + u(8) + '">' + ringbild(236) + legende(14) + '</div>' + ringListe(62, 17, 30) + '</div>';
+  }
+
+  // ------------------------------------------------------------ Räume
+  function knopf(i, richtung, g, t) {
+    var r = d.raeume[i], w = soll(i), zu = !r.bedienbar || w === null || (richtung < 0 ? w <= d.sollMin : w >= d.sollMax);
+    return '<button type="button" data-tu="soll:' + i + ':' + richtung + '" data-k="' + i + ':' + richtung + '" aria-label="' + (richtung < 0 ? 'kälter' : 'wärmer') + '"' + (zu ? ' disabled' : '') + ' style="flex:none;width:' + u(g) + ';height:' + u(g) + ';border-radius:50%;background:' + t.knopf + ';font-size:' + u(g * .46) + ';line-height:1">' + (richtung < 0 ? '−' : '+') + '</button>';
+  }
+  function kopf(t) {
+    return '<div class="reihe" style="gap:' + u(18) + '"><button type="button" class="reihe" data-tu="zurueck" style="height:' + u(48) + ';gap:' + u(10) + ';border-radius:' + u(24) + ';background:' + t.kachel + ';font-size:' + u(17) + ';font-weight:600;padding:0 ' + u(22) + ' 0 ' + u(18) + '"><svg viewBox="0 0 12 20" width="' + (11 * U).toFixed(2) + '" height="' + (18 * U).toFixed(2) + '" aria-hidden="true"><path d="M10 2L2 10L10 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Zurück</button><span style="font-size:' + u(20) + ';font-weight:600">Räume einstellen</span></div>';
+  }
+  function kachel(t, titel, wert, unten, vorn, schrift) {
+    return '<div style="background:' + t.kachel + ';border-radius:' + u(24) + ';padding:' + u(20) + ';display:flex;flex-direction:column;justify-content:space-between;gap:' + u(8) + '"><div style="font-size:' + u(18) + ';font-weight:500">' + titel + '</div><div class="reihe" style="gap:' + u(12) + ';font-size:' + u(schrift) + ';font-weight:500;line-height:1.1">' + vorn + '<span data-t="' + wert + '"></span></div><div data-t="' + unten + '" style="font-size:' + u(15) + ';color:' + t.matt + '"></div></div>';
+  }
+  function fluester(t, schrift) {
+    var an = d.fluester === true;
+    return '<button type="button" data-tu="fluester" aria-pressed="' + an + '"' + (d.fluesterBedienbar ? '' : ' disabled') + ' style="background:' + (an ? t.an : t.kachel) + ';color:' + (an ? t.anInk : t.ink) + ';border-radius:' + u(24) + ';padding:' + u(20) + ';display:flex;flex-direction:column;justify-content:space-between;gap:' + u(8) + ';text-align:left"><span style="font-size:' + u(18) + ';font-weight:500">Flüsterbetrieb</span><span style="font-size:' + u(schrift) + ';font-weight:500;line-height:1.1">' + (d.fluester === null ? '–' : an ? 'An' : 'Aus') + '</span><span style="font-size:' + u(15) + '">zum Umschalten tippen</span></button>';
+  }
+  function raeumeBreit(t) {
+    var akzent = d.status === 'kuehlen' ? '#2f86dc' : '#e8762f';
+    return '<div class="b" style="width:' + u(1024) + ';height:' + u(680) + ';padding:' + u(28) + ' ' + u(32) + ' ' + u(32) + ';display:flex;flex-direction:column;gap:' + u(20) + '">' + kopf(t) +
+      '<div style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:minmax(0,1.35fr) minmax(0,1fr);gap:' + u(20) + '">' +
+      [0, 1, 2].map(function (i) {
+        return '<div style="background:' + t.kachel + ';border-radius:' + u(24) + ';border:' + u(3) + ' solid ' + (gewaehlt === i ? akzent : 'transparent') + ';padding:' + u(20) + ';display:flex;flex-direction:column;justify-content:space-between"><div data-t="name' + i + '" style="font-size:' + u(19) + ';font-weight:500"></div><div><div data-t="ist' + i + '" style="font-size:' + u(64) + ';font-weight:500;line-height:1.1"></div><div style="font-size:' + u(15) + ';color:' + t.matt + '">jetzt im Raum</div></div>' +
+          '<div class="reihe" style="justify-content:space-between">' + knopf(i, -1, 60, t) + '<span style="text-align:center"><span data-t="soll' + i + '" style="display:block;font-size:' + u(27) + ';font-weight:600;line-height:1.15"></span><span style="font-size:' + u(15) + ';color:' + t.matt + '">Soll</span></span>' + knopf(i, 1, 60, t) + '</div></div>';
+      }).join('') +
+      kachel(t, 'Betrieb', 'label', 'beiAussen', punkt(18), 38) + kachel(t, 'Arbeitszahl heute', 'az', 'strom', '', 38) + fluester(t, 38) + '</div></div>';
+  }
+  function raeumeSchmal(t) {
+    var akzent = d.status === 'kuehlen' ? '#2f86dc' : '#e8762f';
+    return '<div class="b" style="width:' + u(390) + ';padding:' + u(14) + ' ' + u(16) + ';display:flex;flex-direction:column;gap:' + u(12) + '">' + kopf(t) +
+      [0, 1, 2].map(function (i) {
+        return '<div class="reihe" style="background:' + t.kachel + ';border-radius:' + u(20) + ';border:' + u(2) + ' solid ' + (gewaehlt === i ? akzent : 'transparent') + ';padding:' + u(12) + ' ' + u(14) + ';gap:' + u(8) + '"><div style="flex:1;min-width:0"><div data-t="name' + i + '" style="font-size:' + u(15) + ';font-weight:500;overflow:hidden;text-overflow:ellipsis"></div><div data-t="ist' + i + '" style="font-size:' + u(32) + ';font-weight:500;line-height:1.15"></div></div>' +
+          knopf(i, -1, 48, t) + '<span style="width:' + u(66) + ';text-align:center"><span data-t="soll' + i + '" style="display:block;font-size:' + u(20) + ';font-weight:600"></span><span style="font-size:' + u(13) + ';color:' + t.matt + '">Soll</span></span>' + knopf(i, 1, 48, t) + '</div>';
+      }).join('') +
+      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:' + u(12) + '">' + kachel(t, 'Betrieb', 'label', 'beiAussen', punkt(12), 24) + kachel(t, 'Arbeitszahl', 'az', 'strom', '', 24) + '</div><div style="display:grid">' + fluester(t, 24) + '</div></div>';
+  }
+
+  // Sehr kleine Kachel: nur Gerät, Status und Außentemperatur
+  function mini(g) {
+    var b = Math.min(g.w * .5, g.h * .8);
+    return '<div class="reihe" style="height:' + g.h + 'px;gap:' + (g.w * .05) + 'px;padding:0 ' + (g.w * .05) + 'px;justify-content:center"><svg viewBox="856 436 160 128" width="' + b + '" height="' + b * .8 + '" aria-hidden="true">' + geraet() + '</svg><div style="min-width:0"><div class="reihe" style="gap:6px;font-weight:600;font-size:15px;white-space:nowrap"><span class="punkt" style="width:10px;height:10px;background:' + FARBE[d.status] + '"></span><span data-t="label"></span></div><div data-t="aussen" style="font-size:22px;font-weight:500"></div><div style="font-size:12px">draußen</div></div></div>';
+  }
+
+  // ------------------------------------------------------------ Zeichnen
+  function zeichnen() {
+    if (!d) { return; }
+    var g = groesse(), art, zeigen = ansicht;
+    if (g.w < 280 || g.h < 200) { art = 'mini'; U = 1; }
+    else if (g.w >= 700 && g.w / g.h > 1.05) { art = 'breit'; U = Math.max(.64, Math.min(g.w / 1024, g.h / 680)); }
+    else { art = 'schmal'; U = Math.min(1.7, Math.max(.75, zeigen === 'haus' ? Math.min(g.w / 390, g.h / 422) : g.w / 390)); }
+    var t = art === 'mini' ? { bg: HIMMEL[d.status], ink: '#1d2a38' } : thema();
+
+    var neu = [art, art === 'mini' ? '' : zeigen, herkunft, gewaehlt, d.status, d.az === null, zeigen === 'ring' ? d.strom + '/' + d.nutzen : '', d.kaelte, d.titel, d.fluester, d.fluesterBedienbar, U.toFixed(3), g.h,
+      d.raeume.map(function (r) { return r.bedienbar + '/' + (r.ist === null); }).join()].join('|');
+    if (neu !== aufbau) {
+      aufbau = neu;
+      // Beim Haus geht der Boden bis zum Rand der Kachel, auch wenn sie höher oder breiter als die Zeichnung ist
+      var boden = '';
+      if (art === 'breit' && zeigen === 'haus') {
+        boden = '<div style="position:absolute;left:0;right:0;top:' + (Math.max(0, (g.h - 680 * U) / 2) + 560 * U) + 'px;bottom:0;min-height:' + u(120) + ';background:#24364a"></div>';
+      }
+      document.body.style.background = t.bg;
+      root.style.height = g.h + 'px';
+      root.style.background = t.bg;
+      root.style.color = t.ink;
+      var inhalt = art === 'mini' ? mini(g) : art === 'breit'
+        ? (zeigen === 'haus' ? hausBreit(t) : zeigen === 'ring' ? ringBreit(t) : raeumeBreit(t))
+        : (zeigen === 'haus' ? hausSchmal(t) : zeigen === 'ring' ? ringSchmal(t) : raeumeSchmal(t));
+      if (art === 'breit') {
+        inhalt = boden + '<div style="padding-top:' + Math.max(0, (g.h - 680 * U) / 2) + 'px">' + inhalt + '</div>';
+      } else if (art === 'schmal' && zeigen === 'haus') {
+        inhalt = '<div style="min-height:100%;display:flex;flex-direction:column">' + inhalt + '<div data-t="zeile" style="flex:none;background:#24364a;color:#ffffff;font-size:' + u(17) + ';font-weight:500;padding:' + u(16) + ';min-height:' + Math.max(76 * U, Math.min(130 * U, g.h - 345 * U)) + 'px' + '"></div></div>';
+      }
+      root.innerHTML = inhalt;
+    }
+
+    var texte = {
+      label: d.label, zeile: d.zeile, aussen: grad(d.aussen), az: zahl(d.az),
+      beiAussen: d.aussen === null ? '' : 'bei ' + grad(d.aussen) + ' draußen',
+      strom: d.strom === null ? 'kein Stromzähler' : zahl(d.strom) + ' kWh Strom',
+      umwelt: d.az === null ? '' : d.kaelte ? zahl(d.nutzen) + ' kWh aus dem Haus' : zahl(Math.max(0, d.nutzen - d.strom)) + ' kWh aus der Luft',
+      ringtext: d.az === null ? 'noch keine\nArbeitszahl heute' : 'mal so viel ' + (d.kaelte ? 'Kälte' : 'Wärme') + '\nwie Strom, heute'
+    };
+    d.raeume.forEach(function (r, i) { texte['name' + i] = r.name; texte['ist' + i] = grad(r.ist); texte['soll' + i] = grad(soll(i)); });
+    root.querySelectorAll('[data-t]').forEach(function (e) {
+      var w = texte[e.getAttribute('data-t')];
+      if (e.textContent !== w) { e.textContent = w; }
+    });
+    root.querySelectorAll('[data-k]').forEach(function (e) {
+      var k = e.getAttribute('data-k').split(':'), w = soll(+k[0]);
+      e.disabled = !d.raeume[+k[0]].bedienbar || w === null || (+k[1] < 0 ? w <= d.sollMin : w >= d.sollMax);
+    });
+  }
+
+  window.addEventListener('resize', zeichnen);
+})();
+</script>
