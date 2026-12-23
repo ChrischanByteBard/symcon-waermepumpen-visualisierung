@@ -30,25 +30,19 @@ class Waermepumpenansicht extends IPSModuleStrict
         self::LAEUFT      => ['key' => 'laeuft', 'name' => 'Läuft', 'farbe' => 0x2A9D94]
     ];
 
-    private const RAUM_VARIABLEN = [
-        'Ist'      => 'Raumtemperatur',
-        'Soll'     => 'Solltemperatur (mit Aktion)',
-        'Ein'      => 'Innengerät eingeschaltet',
-        'Modus'    => 'Betriebsart',
-        'Tauscher' => 'Wärmetauscher (Faikout: liquid)'
-    ];
+    private const RAUM_VARIABLEN = ['Ist', 'Soll', 'Ein', 'Modus', 'Tauscher'];
 
     private const ANLAGEN_VARIABLEN = [
-        'VarAussen'     => ['Außengerät', 'Außentemperatur'],
-        'VarLeistung'   => ['Außengerät', 'Wirkleistung in W'],
-        'VarVerdichter' => ['Außengerät', 'Verdichter (Faikout: comp)'],
-        'VarErreichbar' => ['Außengerät', 'Messgerät erreichbar'],
-        'VarStoerung'   => ['Außengerät', 'Störung'],
-        'VarAbtauen'    => ['Außengerät', 'Abtauen (falls vorhanden)'],
-        'VarFluester'   => ['Außengerät', 'Flüsterbetrieb (mit Aktion)'],
-        'VarStrom'      => ['Energie', 'Stromzähler (als Zähler geloggt)'],
-        'VarWaerme'     => ['Energie', 'Wärmemenge Heizen (als Zähler geloggt)'],
-        'VarKaelte'     => ['Energie', 'Wärmemenge Kühlen (als Zähler geloggt)']
+        'VarAussen'     => 'Außentemperatur',
+        'VarVerdichter' => 'Verdichter',
+        'VarLeistung'   => 'Leistung',
+        'VarErreichbar' => 'Erreichbar',
+        'VarAbtauen'    => 'Abtauen',
+        'VarStoerung'   => 'Störung',
+        'VarFluester'   => 'Flüsterbetrieb',
+        'VarStrom'      => 'Stromzähler',
+        'VarWaerme'     => 'Wärmemengenzähler',
+        'VarKaelte'     => 'Kältemengenzähler'
     ];
 
     public function Create(): void
@@ -61,17 +55,13 @@ class Waermepumpenansicht extends IPSModuleStrict
 
         foreach (['Wohnen', 'Küche', 'Schlafzimmer'] as $i => $name) {
             $this->RegisterPropertyString('Raum' . $i . 'Name', $name);
-            foreach (array_keys(self::RAUM_VARIABLEN) as $feld) {
+            foreach (self::RAUM_VARIABLEN as $feld) {
                 $this->RegisterPropertyInteger('Raum' . $i . $feld, 0);
             }
         }
         foreach (array_keys(self::ANLAGEN_VARIABLEN) as $feld) {
             $this->RegisterPropertyInteger($feld, 0);
         }
-
-        // Zuordnung aller Variablen als Liste. Die einzelnen Eigenschaften darüber stammen aus Version 0.1 und
-        // gelten nur, solange die Liste für das jeweilige Feld noch keinen Eintrag hat.
-        $this->RegisterPropertyString('Zuordnung', '[]');
 
         $this->RegisterPropertyString('WertHeizen', 'H');
         $this->RegisterPropertyString('WertKuehlen', 'C');
@@ -89,11 +79,6 @@ class Waermepumpenansicht extends IPSModuleStrict
         $this->RegisterTimer('Aktualisieren', 0, 'WPA_Aktualisieren($_IPS[\'TARGET\']);');
 
         $this->SetVisualizationType(1);
-    }
-
-    public function ApplyChanges(): void
-    {
-        parent::ApplyChanges();
 
         $optionen = [];
         foreach (self::STATUS as $wert => $s) {
@@ -104,27 +89,53 @@ class Waermepumpenansicht extends IPSModuleStrict
             'ICON'         => 'temperature-half',
             'OPTIONS'      => json_encode($optionen)
         ], 0);
+    }
 
-        foreach ($this->GetMessageList() as $sender => $nachrichten) {
-            foreach ($nachrichten as $nachricht) {
-                $this->UnregisterMessage($sender, $nachricht);
+    /** Übernimmt die Zuordnungen aus der Tabelle von Version 0.1.1 in die einzelnen Felder. */
+    public function Migrate(string $JSONData): string
+    {
+        $daten = json_decode($JSONData, true);
+        if (!isset($daten['configuration']['Zuordnung'])) {
+            return '';
+        }
+        foreach (json_decode((string) $daten['configuration']['Zuordnung'], true) ?? [] as $zeile) {
+            if (isset($zeile['Feld'], $zeile['Variable'])) {
+                $daten['configuration'][$zeile['Feld']] = (int) $zeile['Variable'];
             }
         }
-        foreach ($this->GetReferenceList() as $id) {
-            $this->UnregisterReference($id);
-        }
+        unset($daten['configuration']['Zuordnung']);
+        return json_encode($daten);
+    }
+
+    public function ApplyChanges(): void
+    {
+        parent::ApplyChanges();
 
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             $this->RegisterMessage(0, IPS_KERNELSTARTED);
             return;
         }
 
+        // Bewusst ohne RegisterReference. Vermutung: Mit jeder geänderten Referenz laden offene Auswahlfelder in der
+        // Konsole neu, und das Übernehmen dauert sehr lange. Fehlende Variablen meldet stattdessen das Formular.
+        foreach ($this->GetReferenceList() as $id) {
+            $this->UnregisterReference($id);
+        }
+
+        // Nur anpassen, was sich geändert hat
         $test = $this->ReadPropertyBoolean('Testbetrieb');
-        foreach ($this->VerknuepfteVariablen() as $id) {
-            $this->RegisterReference($id);
-            if (!$test) {
-                $this->RegisterMessage($id, VM_UPDATE);
+        $soll = $test ? [] : $this->VerknuepfteVariablen();
+        $ist = [];
+        foreach ($this->GetMessageList() as $sender => $nachrichten) {
+            if (in_array(VM_UPDATE, $nachrichten, true)) {
+                $ist[] = $sender;
             }
+        }
+        foreach (array_diff($ist, $soll) as $id) {
+            $this->UnregisterMessage($id, VM_UPDATE);
+        }
+        foreach (array_diff($soll, $ist) as $id) {
+            $this->RegisterMessage($id, VM_UPDATE);
         }
 
         // Den Status kann man nur im Testbetrieb von Hand umschalten
@@ -196,7 +207,7 @@ class Waermepumpenansicht extends IPSModuleStrict
                 $soll[(string) $raum] = $wert;
                 $this->WriteAttributeString('TestSoll', json_encode($soll));
             } else {
-                $this->Schalten($this->VariableID('Raum' . $raum . 'Soll'), $wert, 'Sollwert ' . $this->ReadPropertyString('Raum' . $raum . 'Name'));
+                $this->Schalten($this->ReadPropertyInteger('Raum' . $raum . 'Soll'), $wert, 'Sollwert ' . $this->ReadPropertyString('Raum' . $raum . 'Name'));
             }
             $this->ErneutSenden();
             return;
@@ -206,7 +217,7 @@ class Waermepumpenansicht extends IPSModuleStrict
             if ($test) {
                 $this->WriteAttributeBoolean('TestFluester', (bool) $Value);
             } else {
-                $this->Schalten($this->VariableID('VarFluester'), (bool) $Value, 'Flüsterbetrieb');
+                $this->Schalten($this->ReadPropertyInteger('VarFluester'), (bool) $Value, 'Flüsterbetrieb');
             }
             $this->ErneutSenden();
         }
@@ -215,12 +226,12 @@ class Waermepumpenansicht extends IPSModuleStrict
     public function GetConfigurationForm(): string
     {
         $test = $this->ReadPropertyBoolean('Testbetrieb');
+        $variable = static fn (string $name, string $text): array => ['type' => 'SelectVariable', 'name' => $name, 'caption' => $text, 'width' => '500px'];
         $zahl = static fn (string $name, string $text, string $einheit, int $stellen = 1): array => ['type' => 'NumberSpinner', 'name' => $name, 'caption' => $text, 'suffix' => $einheit, 'digits' => $stellen];
-        $fehler = $this->Pruefen();
 
         $elemente = [];
-        foreach ($fehler as [, $text]) {
-            $elemente[] = ['type' => 'Label', 'caption' => 'Bitte prüfen: ' . $text, 'bold' => true, 'color' => 0xC8322B];
+        foreach ($this->Pruefen() as $fehler) {
+            $elemente[] = ['type' => 'Label', 'caption' => 'Bitte prüfen: ' . $fehler, 'bold' => true, 'color' => 0xC8322B];
         }
         $elemente[] = ['type' => 'CheckBox', 'name' => 'Testbetrieb', 'caption' => 'Testbetrieb mit Beispielwerten (es wird nichts geschaltet)'];
         $elemente[] = ['type' => 'Select', 'name' => 'Startansicht', 'caption' => 'Startansicht', 'options' => [
@@ -228,50 +239,42 @@ class Waermepumpenansicht extends IPSModuleStrict
             ['caption' => 'Ring', 'value' => 'ring']
         ]];
         $elemente[] = ['type' => 'CheckBox', 'name' => 'Ueberschrift', 'caption' => 'Überschrift „Wärmepumpe“ in der Kachel anzeigen'];
-        $elemente[] = ['type' => 'RowLayout', 'items' => [
-            ['type' => 'ValidationTextBox', 'name' => 'Raum0Name', 'caption' => 'Raum oben'],
-            ['type' => 'ValidationTextBox', 'name' => 'Raum1Name', 'caption' => 'Raum unten links'],
-            ['type' => 'ValidationTextBox', 'name' => 'Raum2Name', 'caption' => 'Raum unten rechts']
-        ]];
 
-        // Eine Liste statt vieler einzelner Auswahlfelder: Die Konsole lädt so immer nur eine Variablenauswahl
-        $fehlerFelder = array_column($fehler, 0);
-        $zeilen = [];
-        foreach ($this->Felder() as $feld => [$bereich, $name]) {
-            $zeilen[] = [
-                'Feld'     => $feld,
-                'Bereich'  => $bereich,
-                'Wert'     => $name,
-                'Variable' => $this->VariableID($feld),
-                'rowColor' => in_array($feld, $fehlerFelder, true) ? '#FFC0C0' : ''
-            ];
+        foreach (['oben im Haus', 'unten links', 'unten rechts'] as $i => $lage) {
+            $elemente[] = ['type' => 'ExpansionPanel', 'caption' => 'Raum ' . ($i + 1) . ': ' . $this->ReadPropertyString('Raum' . $i . 'Name') . ' (' . $lage . ')', 'items' => [
+                ['type' => 'ValidationTextBox', 'name' => 'Raum' . $i . 'Name', 'caption' => 'Name'],
+                $variable('Raum' . $i . 'Ist', 'Raumtemperatur'),
+                $variable('Raum' . $i . 'Soll', 'Solltemperatur (mit Aktion)'),
+                $variable('Raum' . $i . 'Ein', 'Innengerät eingeschaltet'),
+                $variable('Raum' . $i . 'Modus', 'Betriebsart des Innengeräts'),
+                $variable('Raum' . $i . 'Tauscher', 'Temperatur Wärmetauscher (Faikout: liquid)')
+            ]];
         }
-        $elemente[] = [
-            'type'                        => 'List',
-            'name'                        => 'Zuordnung',
-            'caption'                     => 'Variablen (Zeile bearbeiten, um eine Variable auszuwählen)',
-            'add'                         => false,
-            'delete'                      => false,
-            'rowCount'                    => count($zeilen),
-            'loadValuesFromConfiguration' => false,
-            'columns'                     => [
-                ['caption' => 'Feld', 'name' => 'Feld', 'width' => '0px', 'visible' => false, 'save' => true],
-                ['caption' => 'Bereich', 'name' => 'Bereich', 'width' => '160px'],
-                ['caption' => 'Wert', 'name' => 'Wert', 'width' => '340px'],
-                ['caption' => 'Variable', 'name' => 'Variable', 'width' => 'auto', 'edit' => ['type' => 'SelectVariable']]
-            ],
-            'values' => $zeilen
-        ];
 
-        $elemente[] = ['type' => 'ExpansionPanel', 'caption' => 'Weitere Einstellungen', 'items' => [
-            $zahl('LeistungSchwelle', 'Läuft ab (ohne Verdichterwert)', ' W', 0),
+        $elemente[] = ['type' => 'ExpansionPanel', 'caption' => 'Außengerät und Status', 'items' => [
+            $variable('VarAussen', 'Außentemperatur'),
+            $variable('VarVerdichter', 'Verdichter (Faikout: comp), über 0 heißt läuft'),
+            $variable('VarLeistung', 'Wirkleistung in W, falls kein Verdichterwert da ist'),
+            $zahl('LeistungSchwelle', 'Läuft ab', ' W', 0),
+            $variable('VarErreichbar', 'Messgerät erreichbar'),
             $zahl('MaxAlter', 'Werte gelten als veraltet nach (0 = nie)', ' min', 0),
+            $variable('VarStoerung', 'Störung'),
             ['type' => 'RowLayout', 'items' => [
                 ['type' => 'ValidationTextBox', 'name' => 'WertHeizen', 'caption' => 'Betriebsart: Wert für Heizen'],
                 ['type' => 'ValidationTextBox', 'name' => 'WertKuehlen', 'caption' => 'Betriebsart: Wert für Kühlen']
             ]],
+            $variable('VarAbtauen', 'Abtauen (falls vorhanden)'),
             ['type' => 'CheckBox', 'name' => 'AbtauenHerleiten', 'caption' => 'Abtauen herleiten: Heizbetrieb, Verdichter läuft, Wärmetauscher im Raum wird kalt'],
-            $zahl('AbtauenGrenze', 'Wärmetauscher gilt als kalt unter', ' °C'),
+            $zahl('AbtauenGrenze', 'Wärmetauscher gilt als kalt unter', ' °C')
+        ]];
+        $elemente[] = ['type' => 'ExpansionPanel', 'caption' => 'Energie und Arbeitszahl', 'items' => [
+            ['type' => 'Label', 'caption' => 'Zähler in kWh. Jede Variable muss im Archiv als Zähler geloggt sein.'],
+            $variable('VarStrom', 'Stromzähler Außengerät'),
+            $variable('VarWaerme', 'Wärmemenge Heizen'),
+            $variable('VarKaelte', 'Wärmemenge Kühlen')
+        ]];
+        $elemente[] = ['type' => 'ExpansionPanel', 'caption' => 'Bedienung', 'items' => [
+            $variable('VarFluester', 'Flüsterbetrieb (mit Aktion)'),
             $zahl('SollMin', 'Kleinster Sollwert', ' °C'),
             $zahl('SollMax', 'Größter Sollwert', ' °C')
         ]];
@@ -314,7 +317,7 @@ class Waermepumpenansicht extends IPSModuleStrict
     {
         $raeume = [];
         for ($i = 0; $i < 3; $i++) {
-            $sollID = $this->VariableID('Raum' . $i . 'Soll');
+            $sollID = $this->ReadPropertyInteger('Raum' . $i . 'Soll');
             $raeume[] = [
                 'name'     => $this->ReadPropertyString('Raum' . $i . 'Name'),
                 'ist'      => $this->Zahl('Raum' . $i . 'Ist'),
@@ -335,7 +338,7 @@ class Waermepumpenansicht extends IPSModuleStrict
         // An Tagen mit Heizen und Kühlen lässt sich der Strom nicht aufteilen, dann gibt es keine Arbeitszahl
         $gemischt = $energie['waerme'] > 0 && $energie['kaelte'] > 0;
 
-        $fluesterID = $this->VariableID('VarFluester');
+        $fluesterID = $this->ReadPropertyInteger('VarFluester');
         return $this->Zusammenstellen(
             $status,
             $this->Zahl('VarAussen'),
@@ -439,13 +442,13 @@ class Waermepumpenansicht extends IPSModuleStrict
 
     private function StatusErmitteln(): int
     {
-        $erreichbar = $this->VariableID('VarErreichbar');
+        $erreichbar = $this->ReadPropertyInteger('VarErreichbar');
         if ($this->Existiert($erreichbar) && !GetValue($erreichbar)) {
             return self::KEINE_DATEN;
         }
 
-        $verdichter = $this->VariableID('VarVerdichter');
-        $leistung = $this->VariableID('VarLeistung');
+        $verdichter = $this->ReadPropertyInteger('VarVerdichter');
+        $leistung = $this->ReadPropertyInteger('VarLeistung');
         $quelle = $this->Existiert($verdichter) ? $verdichter : $leistung;
         if (!$this->Existiert($quelle)) {
             return self::KEINE_DATEN;
@@ -455,12 +458,12 @@ class Waermepumpenansicht extends IPSModuleStrict
             return self::KEINE_DATEN;
         }
 
-        $stoerung = $this->VariableID('VarStoerung');
+        $stoerung = $this->ReadPropertyInteger('VarStoerung');
         if ($this->Existiert($stoerung) && !in_array(GetValue($stoerung), [false, 0, 0.0, '', '0'], true)) {
             return self::STOERUNG;
         }
 
-        $abtauen = $this->VariableID('VarAbtauen');
+        $abtauen = $this->ReadPropertyInteger('VarAbtauen');
         if ($this->Existiert($abtauen) && GetValue($abtauen)) {
             return self::ABTAUEN;
         }
@@ -475,8 +478,8 @@ class Waermepumpenansicht extends IPSModuleStrict
         $kuehlen = false;
         $tauscherKalt = false;
         for ($i = 0; $i < 3; $i++) {
-            $ein = $this->VariableID('Raum' . $i . 'Ein');
-            $modus = $this->VariableID('Raum' . $i . 'Modus');
+            $ein = $this->ReadPropertyInteger('Raum' . $i . 'Ein');
+            $modus = $this->ReadPropertyInteger('Raum' . $i . 'Modus');
             if (!$this->Existiert($modus) || ($this->Existiert($ein) && !GetValue($ein))) {
                 continue;
             }
@@ -515,7 +518,7 @@ class Waermepumpenansicht extends IPSModuleStrict
 
     private function Tageswert(string $eigenschaft): ?float
     {
-        $id = $this->VariableID($eigenschaft);
+        $id = $this->ReadPropertyInteger($eigenschaft);
         if (!$this->Existiert($id) || !$this->AlsZaehlerGeloggt($id)) {
             return null;
         }
@@ -536,61 +539,46 @@ class Waermepumpenansicht extends IPSModuleStrict
 
     // ---------------------------------------------------------------- Prüfung und Hilfen
 
-    /** @return array<string, array{0: string, 1: string}> Feld => [Bereich, Bezeichnung] */
-    private function Felder(): array
-    {
-        $felder = [];
-        for ($i = 0; $i < 3; $i++) {
-            foreach (self::RAUM_VARIABLEN as $feld => $name) {
-                $felder['Raum' . $i . $feld] = [$this->ReadPropertyString('Raum' . $i . 'Name'), $name];
-            }
-        }
-        return $felder + self::ANLAGEN_VARIABLEN;
-    }
-
-    private function VariableID(string $feld): int
-    {
-        foreach (json_decode($this->ReadPropertyString('Zuordnung'), true) ?? [] as $zeile) {
-            if (($zeile['Feld'] ?? '') === $feld) {
-                return (int) ($zeile['Variable'] ?? 0);
-            }
-        }
-        return $this->ReadPropertyInteger($feld);
-    }
-
-    /** @return array<int, array{0: string, 1: string}> [Feld, Hinweis] */
+    /** @return string[] Hinweise für das Formular */
     private function Pruefen(): array
     {
         $fehler = [];
         if ($this->ReadPropertyFloat('SollMin') >= $this->ReadPropertyFloat('SollMax')) {
-            $fehler[] = ['SollMin', 'Der kleinste Sollwert muss unter dem größten liegen.'];
+            $fehler[] = 'Der kleinste Sollwert muss unter dem größten liegen.';
         }
         if ($this->ReadPropertyBoolean('Testbetrieb')) {
             return $fehler;
         }
 
+        $felder = self::ANLAGEN_VARIABLEN;
+        for ($i = 0; $i < 3; $i++) {
+            foreach (self::RAUM_VARIABLEN as $feld) {
+                $felder['Raum' . $i . $feld] = $this->ReadPropertyString('Raum' . $i . 'Name') . ' ' . $feld;
+            }
+        }
+
         $benutzt = [];
-        foreach ($this->Felder() as $feld => [$bereich, $bezeichnung]) {
-            $id = $this->VariableID($feld);
-            $name = $bereich . ', ' . $bezeichnung;
-            if ($id === 0) {
+        foreach ($felder as $eigenschaft => $name) {
+            $id = $this->ReadPropertyInteger($eigenschaft);
+            // Die Konsole trägt für ein geleertes Feld eine 1 ein
+            if ($id <= 1) {
                 continue;
             }
             if (!$this->Existiert($id)) {
-                $fehler[] = [$feld, $name . ': Die Variable ' . $id . ' gibt es nicht mehr.'];
+                $fehler[] = $name . ': Die Variable ' . $id . ' gibt es nicht mehr.';
                 continue;
             }
             // Betriebsart und Ein/Aus dürfen sich mehrere Räume teilen, alles andere nicht
-            if (isset($benutzt[$id]) && preg_match('/(Modus|Ein)$/', $feld) !== 1) {
-                $fehler[] = [$feld, $name . ': Die Variable ' . $id . ' ist schon bei „' . $benutzt[$id] . '“ eingetragen.'];
+            if (isset($benutzt[$id]) && preg_match('/(Modus|Ein)$/', $eigenschaft) !== 1) {
+                $fehler[] = $name . ': Die Variable ' . $id . ' ist schon als „' . $benutzt[$id] . '“ eingetragen.';
             }
             $benutzt[$id] = $name;
 
-            if ((preg_match('/^Raum\dSoll$/', $feld) === 1 || $feld === 'VarFluester') && !HasAction($id)) {
-                $fehler[] = [$feld, $name . ': Die Variable ' . $id . ' hat keine Aktion und lässt sich nicht bedienen.'];
+            if ((preg_match('/^Raum\dSoll$/', $eigenschaft) === 1 || $eigenschaft === 'VarFluester') && !HasAction($id)) {
+                $fehler[] = $name . ': Die Variable ' . $id . ' hat keine Aktion und lässt sich nicht bedienen.';
             }
-            if (in_array($feld, ['VarStrom', 'VarWaerme', 'VarKaelte'], true) && !$this->AlsZaehlerGeloggt($id)) {
-                $fehler[] = [$feld, $name . ': Die Variable ' . $id . ' ist nicht als Zähler im Archiv geloggt.'];
+            if (in_array($eigenschaft, ['VarStrom', 'VarWaerme', 'VarKaelte'], true) && !$this->AlsZaehlerGeloggt($id)) {
+                $fehler[] = $name . ': Die Variable ' . $id . ' ist nicht als Zähler im Archiv geloggt.';
             }
         }
         return $fehler;
@@ -599,18 +587,26 @@ class Waermepumpenansicht extends IPSModuleStrict
     /** @return int[] */
     private function VerknuepfteVariablen(): array
     {
-        $ids = array_map(fn (string $feld): int => $this->VariableID($feld), array_keys($this->Felder()));
+        $ids = [];
+        foreach (array_keys(self::ANLAGEN_VARIABLEN) as $feld) {
+            $ids[] = $this->ReadPropertyInteger($feld);
+        }
+        for ($i = 0; $i < 3; $i++) {
+            foreach (self::RAUM_VARIABLEN as $feld) {
+                $ids[] = $this->ReadPropertyInteger('Raum' . $i . $feld);
+            }
+        }
         return array_values(array_unique(array_filter($ids, fn (int $id): bool => $this->Existiert($id))));
     }
 
     private function Existiert(int $id): bool
     {
-        return $id > 0 && IPS_VariableExists($id);
+        return $id > 1 && IPS_VariableExists($id);
     }
 
     private function Zahl(string $eigenschaft): ?float
     {
-        $id = $this->VariableID($eigenschaft);
+        $id = $this->ReadPropertyInteger($eigenschaft);
         if (!$this->Existiert($id)) {
             return null;
         }
