@@ -116,15 +116,18 @@ class Waermepumpenansicht extends IPSModuleStrict
             return;
         }
 
-        // Bewusst ohne RegisterReference. Vermutung: Mit jeder geänderten Referenz laden offene Auswahlfelder in der
-        // Konsole neu, und das Übernehmen dauert sehr lange. Fehlende Variablen meldet stattdessen das Formular.
-        foreach ($this->GetReferenceList() as $id) {
+        // Referenzen und Nachrichten nur anpassen, wo sich etwas geändert hat
+        $verknuepft = $this->VerknuepfteVariablen();
+        $referenzen = $this->GetReferenceList();
+        foreach (array_diff($referenzen, $verknuepft) as $id) {
             $this->UnregisterReference($id);
         }
+        foreach (array_diff($verknuepft, $referenzen) as $id) {
+            $this->RegisterReference($id);
+        }
 
-        // Nur anpassen, was sich geändert hat
         $test = $this->ReadPropertyBoolean('Testbetrieb');
-        $soll = $test ? [] : $this->VerknuepfteVariablen();
+        $soll = $test ? [] : $verknuepft;
         $ist = [];
         foreach ($this->GetMessageList() as $sender => $nachrichten) {
             if (in_array(VM_UPDATE, $nachrichten, true)) {
@@ -226,7 +229,10 @@ class Waermepumpenansicht extends IPSModuleStrict
     public function GetConfigurationForm(): string
     {
         $test = $this->ReadPropertyBoolean('Testbetrieb');
-        $variable = static fn (string $name, string $text): array => ['type' => 'SelectVariable', 'name' => $name, 'caption' => $text, 'width' => '500px'];
+        // Bewusst SelectObject statt SelectVariable: Die Konsole durchsucht für jedes offene SelectVariable-Feld bei jeder
+        // Live-Meldung alle Objekte nach dem Archiv. Bei 25 Feldern und vielen Meldungen blockiert das den Browser.
+        // Dass wirklich eine Variable gewählt ist, prüft Pruefen().
+        $variable = static fn (string $name, string $text): array => ['type' => 'SelectObject', 'name' => $name, 'caption' => $text, 'width' => '500px'];
         $zahl = static fn (string $name, string $text, string $einheit, int $stellen = 1): array => ['type' => 'NumberSpinner', 'name' => $name, 'caption' => $text, 'suffix' => $einheit, 'digits' => $stellen];
 
         $elemente = [];
@@ -564,8 +570,12 @@ class Waermepumpenansicht extends IPSModuleStrict
             if ($id <= 1) {
                 continue;
             }
-            if (!$this->Existiert($id)) {
-                $fehler[] = $name . ': Die Variable ' . $id . ' gibt es nicht mehr.';
+            if (!IPS_ObjectExists($id)) {
+                $fehler[] = $name . ': Das Objekt ' . $id . ' gibt es nicht mehr.';
+                continue;
+            }
+            if (!IPS_VariableExists($id)) {
+                $fehler[] = $name . ': ' . IPS_GetName($id) . ' (' . $id . ') ist keine Variable.';
                 continue;
             }
             // Betriebsart und Ein/Aus dürfen sich mehrere Räume teilen, alles andere nicht
