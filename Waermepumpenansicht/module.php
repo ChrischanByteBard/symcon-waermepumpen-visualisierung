@@ -32,6 +32,11 @@ class Waermepumpenansicht extends IPSModuleStrict
 
     private const RAUM_VARIABLEN = ['Ist', 'Soll', 'Ein', 'Modus', 'Tauscher'];
 
+    private const ZEITRAEUME = ['tag', 'woche', 'monat', 'saison'];
+    private const ZAEHLER = ['Laufzeit', 'Starts', 'Abtauvorgaenge'];
+    private const TAGE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+    private const MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+
     private const ANLAGEN_VARIABLEN = [
         'VarAussen'     => 'Außentemperatur',
         'VarVerdichter' => 'Verdichter',
@@ -89,6 +94,12 @@ class Waermepumpenansicht extends IPSModuleStrict
             'ICON'         => 'temperature-half',
             'OPTIONS'      => json_encode($optionen)
         ], 0);
+
+        // Eigene Zähler für die Auswertung, im Echtbetrieb im Archiv als Zähler geloggt
+        $wert = static fn (string $einheit, int $stellen): array => ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION, 'SUFFIX' => $einheit, 'DIGITS' => $stellen];
+        $this->RegisterVariableFloat('Laufzeit', 'Verdichterlaufzeit', $wert(' h', 1), 10);
+        $this->RegisterVariableInteger('Starts', 'Verdichterstarts', $wert('', 0), 11);
+        $this->RegisterVariableInteger('Abtauvorgaenge', 'Abtauvorgänge', $wert('', 0), 12);
     }
 
     /** Übernimmt die Zuordnungen aus der Tabelle von Version 0.1.1 in die einzelnen Felder. */
@@ -151,8 +162,16 @@ class Waermepumpenansicht extends IPSModuleStrict
             $this->DisableAction('Status');
         }
 
+        if (!$test) {
+            $this->ZaehlerLoggen();
+        }
+
         $this->SetBuffer('Energie', '');
         $this->SetBuffer('Gesendet', '');
+        $this->SetBuffer('Lauf', '');
+        foreach (self::ZEITRAEUME as $z) {
+            $this->SetBuffer('Auswertung_' . $z, '');
+        }
         $this->SetTimerInterval('Aktualisieren', $test ? 0 : 60 * 1000);
         $this->SetStatus(count($this->Pruefen()) === 0 ? 102 : 200);
         $this->Aktualisieren();
@@ -190,6 +209,12 @@ class Waermepumpenansicht extends IPSModuleStrict
     public function RequestAction(string $Ident, mixed $Value): void
     {
         $test = $this->ReadPropertyBoolean('Testbetrieb');
+
+        if ($Ident === 'Auswertung') {
+            $zeitraum = in_array($Value, self::ZEITRAEUME, true) ? $Value : 'woche';
+            $this->UpdateVisualizationValue(json_encode(['auswertung' => $this->Auswertung($zeitraum)], JSON_UNESCAPED_UNICODE));
+            return;
+        }
 
         if ($Ident === 'Status') {
             if ($test && isset(self::STATUS[(int) $Value])) {
@@ -275,6 +300,7 @@ class Waermepumpenansicht extends IPSModuleStrict
         ]];
         $elemente[] = ['type' => 'ExpansionPanel', 'caption' => 'Energie und Arbeitszahl', 'items' => [
             ['type' => 'Label', 'caption' => 'Zähler in kWh. Jede Variable muss im Archiv als Zähler geloggt sein.'],
+            ['type' => 'Label', 'caption' => 'Für die Auswertung zusätzlich im Archiv loggen: Außentemperatur und Leistung (Standard).'],
             $variable('VarStrom', 'Stromzähler Außengerät'),
             $variable('VarWaerme', 'Wärmemenge Heizen'),
             $variable('VarKaelte', 'Wärmemenge Kühlen')
@@ -337,6 +363,7 @@ class Waermepumpenansicht extends IPSModuleStrict
         if ($this->GetValue('Status') !== $status) {
             $this->SetValue('Status', $status);
         }
+        $this->Zaehlen($status);
 
         $energie = $this->Energie();
         $kuehlen = $energie['kaelte'] !== null && $energie['kaelte'] > 0 && !($energie['waerme'] > 0);
@@ -541,6 +568,295 @@ class Waermepumpenansicht extends IPSModuleStrict
     private function ArchivID(): int
     {
         return IPS_GetInstanceListByModuleID(self::ARCHIV)[0];
+    }
+
+    // ---------------------------------------------------------------- Auswertung
+
+    /** Zählt Laufzeit, Starts und Abtauvorgänge des Verdichters mit. Läuft nur im Echtbetrieb. */
+    private function Zaehlen(int $status): void
+    {
+        if ($status === self::KEINE_DATEN) {
+            // Ohne Daten weiß man nicht, was passiert ist: nichts zählen und neu anfangen
+            $this->SetBuffer('Lauf', '');
+            return;
+        }
+        $laeuft = in_array($status, [self::HEIZEN, self::KUEHLEN, self::ABTAUEN, self::LAEUFT], true);
+        $abtauen = $status === self::ABTAUEN;
+        $jetzt = time();
+        $vorher = json_decode($this->GetBuffer('Lauf'), true);
+        $offen = 0.0;
+
+        if (is_array($vorher)) {
+            $offen = (float) $vorher['offen'];
+            if ($vorher['laeuft']) {
+                // Lücken über 10 Minuten zählen nicht als Laufzeit
+                $offen += min(600, max(0, $jetzt - (int) $vorher['zeit']));
+            }
+            if (!$vorher['laeuft'] && $laeuft) {
+                $this->SetValue('Starts', $this->GetValue('Starts') + 1);
+            }
+            if (!$vorher['abtauen'] && $abtauen) {
+                $this->SetValue('Abtauvorgaenge', $this->GetValue('Abtauvorgaenge') + 1);
+            }
+        }
+        // Laufzeit höchstens einmal pro Minute schreiben, damit das Archiv nicht bei jeder Meldung wächst
+        if ($offen >= 60 || ($offen > 0 && !$laeuft)) {
+            $this->SetValue('Laufzeit', round($this->GetValue('Laufzeit') + $offen / 3600, 4));
+            $offen = 0.0;
+        }
+        $this->SetBuffer('Lauf', json_encode(['laeuft' => $laeuft, 'abtauen' => $abtauen, 'zeit' => $jetzt, 'offen' => $offen]));
+    }
+
+    /** Schaltet das Logging als Zähler für die eigenen Zählervariablen ein, falls es noch aus ist. */
+    private function ZaehlerLoggen(): void
+    {
+        $archiv = $this->ArchivID();
+        $geaendert = false;
+        foreach (self::ZAEHLER as $ident) {
+            $id = $this->GetIDForIdent($ident);
+            if (!AC_GetLoggingStatus($archiv, $id)) {
+                AC_SetLoggingStatus($archiv, $id, true);
+                AC_SetAggregationType($archiv, $id, 1);
+                $geaendert = true;
+            }
+        }
+        if ($geaendert) {
+            IPS_ApplyChanges($archiv);
+        }
+    }
+
+    /** Auswertung für einen Zeitraum, höchstens einmal pro Minute neu berechnet. */
+    private function Auswertung(string $zeitraum): array
+    {
+        $puffer = json_decode($this->GetBuffer('Auswertung_' . $zeitraum), true);
+        if (is_array($puffer) && time() - $puffer['zeit'] < 60) {
+            return $puffer['werte'];
+        }
+        $plan = $this->Plan($zeitraum, time());
+        $werte = $this->ReadPropertyBoolean('Testbetrieb') ? $this->Testauswertung($plan) : $this->Echtauswertung($plan);
+        $werte = $this->Zusammenfassen($plan, $werte['balken'], $werte['technik'], $werte['jaz'], $werte['waermeDa']);
+        $this->SetBuffer('Auswertung_' . $zeitraum, json_encode(['zeit' => time(), 'werte' => $werte]));
+        return $werte;
+    }
+
+    /** Zeitraster eines Zeitraums: Aggregationsstufe des Archivs und die einzelnen Balken. */
+    private function Plan(string $zeitraum, int $jetzt): array
+    {
+        [$j, $n, $t] = array_map('intval', explode(' ', date('Y n j', $jetzt)));
+        $balken = [];
+        switch ($zeitraum) {
+            case 'tag':
+                for ($h = 0; $h < 24; $h++) {
+                    $balken[] = ['start' => mktime($h, 0, 0, $n, $t, $j), 'l' => $h % 6 === 0 ? (string) $h : '', 'lang' => $h . ' bis ' . ($h + 1) . ' Uhr'];
+                }
+                return ['zeitraum' => 'tag', 'stufe' => 0, 'format' => 'YmdH', 'balken' => $balken, 'bis' => mktime(0, 0, 0, $n, $t + 1, $j) - 1,
+                    'titel' => 'Wärme je Stunde, heute', 'kurz' => 'heute'];
+            case 'monat':
+                $tage = (int) date('t', $jetzt);
+                for ($d = 1; $d <= $tage; $d++) {
+                    $balken[] = ['start' => mktime(0, 0, 0, $n, $d, $j), 'l' => in_array($d, [1, 8, 15, 22, 29], true) ? (string) $d : '', 'lang' => $d . '. ' . self::MONATE[$n - 1]];
+                }
+                return ['zeitraum' => 'monat', 'stufe' => 1, 'format' => 'Ymd', 'balken' => $balken, 'bis' => mktime(0, 0, 0, $n + 1, 1, $j) - 1,
+                    'titel' => 'Wärme je Tag, ' . self::MONATE[$n - 1], 'kurz' => self::MONATE[$n - 1]];
+            case 'saison':
+                $beginn = $n >= 9 ? $j : $j - 1;
+                for ($k = 0; $k < 9; $k++) {
+                    $monat = ($k + 8) % 12 + 1;
+                    $jahr = $monat >= 9 ? $beginn : $beginn + 1;
+                    $balken[] = ['start' => mktime(0, 0, 0, $monat, 1, $jahr), 'l' => mb_substr(self::MONATE[$monat - 1], 0, 3), 'lang' => self::MONATE[$monat - 1] . ' ' . $jahr];
+                }
+                return ['zeitraum' => 'saison', 'stufe' => 3, 'format' => 'Ym', 'balken' => $balken, 'bis' => mktime(0, 0, 0, 6, 1, $beginn + 1) - 1,
+                    'titel' => 'Wärme je Monat, Heizperiode ' . $beginn . '/' . substr((string) ($beginn + 1), 2), 'kurz' => 'Heizperiode'];
+            default:
+                for ($i = 6; $i >= 0; $i--) {
+                    $start = mktime(0, 0, 0, $n, $t - $i, $j);
+                    $tag = self::TAGE[(int) date('w', $start)];
+                    $balken[] = ['start' => $start, 'l' => $tag, 'lang' => $tag . ', ' . date('d.m.', $start)];
+                }
+                return ['zeitraum' => 'woche', 'stufe' => 1, 'format' => 'Ymd', 'balken' => $balken, 'bis' => mktime(0, 0, 0, $n, $t + 1, $j) - 1,
+                    'titel' => 'Wärme je Tag, letzte 7 Tage', 'kurz' => 'letzte 7 Tage'];
+        }
+    }
+
+    private function Echtauswertung(array $plan): array
+    {
+        $von = $plan['balken'][0]['start'];
+        $bis = $plan['bis'];
+        $reihe = fn (int $id, string $feld, bool $zaehler): ?array => $this->Werte($id, $plan['stufe'], $von, $bis, $feld, $plan['format'], $zaehler);
+        $strom = $reihe($this->ReadPropertyInteger('VarStrom'), 'Avg', true);
+        $waerme = $reihe($this->ReadPropertyInteger('VarWaerme'), 'Avg', true);
+        $kaelte = $reihe($this->ReadPropertyInteger('VarKaelte'), 'Avg', true);
+        $aussen = $reihe($this->ReadPropertyInteger('VarAussen'), 'Avg', false);
+        $leistung = $this->ReadPropertyInteger('VarLeistung');
+
+        $balken = [];
+        foreach ($plan['balken'] as $b) {
+            $schluessel = date($plan['format'], $b['start']);
+            $vorbei = $b['start'] <= time();
+            $balken[] = [
+                'l'      => $b['l'],
+                'lang'   => $b['lang'],
+                'strom'  => $vorbei && $strom !== null ? ($strom[$schluessel] ?? 0.0) : null,
+                'waerme' => $vorbei && $waerme !== null ? ($waerme[$schluessel] ?? 0.0) : null,
+                'kaelte' => $vorbei && $kaelte !== null ? ($kaelte[$schluessel] ?? 0.0) : null,
+                'aussen' => $aussen[$schluessel] ?? null
+            ];
+        }
+
+        $summe = function (string $ident) use ($reihe): ?float {
+            $werte = $reihe($this->GetIDForIdent($ident), 'Avg', true);
+            return $werte === null ? null : array_sum($werte);
+        };
+        $temperaturen = array_values(array_filter(array_column($balken, 'aussen'), static fn ($w): bool => $w !== null));
+        $spitzen = $reihe($leistung, 'Max', false);
+        // Stand-by: kleinster Stundenmittelwert der Leistung, höchstens über die letzten 31 Tage
+        $stunden = $this->Werte($leistung, 0, max($von, time() - 31 * 86400), min($bis, time()), 'Avg', 'YmdH', false);
+
+        return [
+            'balken'   => $balken,
+            'waermeDa' => $waerme !== null,
+            'jaz'      => $this->Gesamtarbeitszahl(),
+            'technik'  => [
+                'lauf'    => $summe('Laufzeit'),
+                'starts'  => ($w = $summe('Starts')) === null ? null : (int) round($w),
+                'abtau'   => ($w = $summe('Abtauvorgaenge')) === null ? null : (int) round($w),
+                'aussen'  => count($temperaturen) > 0 ? array_sum($temperaturen) / count($temperaturen) : null,
+                'spitze'  => $spitzen === null || count($spitzen) === 0 ? null : max($spitzen) / 1000,
+                'standby' => $stunden === null || count($stunden) === 0 ? null : max(0.0, min($stunden))
+            ]
+        ];
+    }
+
+    /** Arbeitszahl über alle aufgezeichneten Monate, in denen nur geheizt wurde. Einmal pro Stunde neu. */
+    private function Gesamtarbeitszahl(): ?float
+    {
+        $puffer = json_decode($this->GetBuffer('Jaz'), true);
+        if (is_array($puffer) && time() - $puffer['zeit'] < 3600) {
+            return $puffer['wert'];
+        }
+        $reihe = fn (string $eigenschaft): ?array => $this->Werte($this->ReadPropertyInteger($eigenschaft), 3, 0, time(), 'Avg', 'Ym', true);
+        $strom = $reihe('VarStrom');
+        $waerme = $reihe('VarWaerme');
+        $kaelte = $reihe('VarKaelte') ?? [];
+        $wert = null;
+        if ($strom !== null && $waerme !== null) {
+            $s = 0.0;
+            $w = 0.0;
+            foreach ($waerme as $monat => $menge) {
+                if ($menge > 0 && ($kaelte[$monat] ?? 0) <= 0 && isset($strom[$monat])) {
+                    $s += $strom[$monat];
+                    $w += $menge;
+                }
+            }
+            $wert = $s >= 1 ? $w / $s : null;
+        }
+        $this->SetBuffer('Jaz', json_encode(['zeit' => time(), 'wert' => $wert]));
+        return $wert;
+    }
+
+    /**
+     * Aggregierte Archivwerte einer Variable, nach Zeitschlüssel.
+     *
+     * @return array<string, float>|null null, wenn die Variable fehlt oder nicht passend geloggt ist
+     */
+    private function Werte(int $id, int $stufe, int $von, int $bis, string $feld, string $format, bool $zaehler): ?array
+    {
+        if (!$this->Existiert($id)) {
+            return null;
+        }
+        $archiv = $this->ArchivID();
+        if (!AC_GetLoggingStatus($archiv, $id) || ($zaehler && AC_GetAggregationType($archiv, $id) !== 1)) {
+            return null;
+        }
+        try {
+            $zeilen = @AC_GetAggregatedValues($archiv, $id, $stufe, $von, $bis, 0);
+        } catch (Throwable $e) {
+            $zeilen = [];
+        }
+        $werte = [];
+        foreach (is_array($zeilen) ? $zeilen : [] as $zeile) {
+            $werte[date($format, (int) $zeile['TimeStamp'])] = (float) $zeile[$feld];
+        }
+        return $werte;
+    }
+
+    /** Beispielwerte für den Testbetrieb, passend zum Zeitraster. */
+    private function Testauswertung(array $plan): array
+    {
+        $welle = static fn (int $h): float => cos(($h - 4) / 24 * 2 * M_PI);
+        $reihen = [
+            'tag'    => array_map(static fn (int $h): array => [0.36 + 0.08 * $welle($h), 3.72 - 0.28 * $welle($h), 2.5 - 2.4 * $welle($h)], range(0, 23)),
+            'woche'  => [[7.9, 3.8, 3.1], [9.1, 3.6, 1.2], [11.6, 3.1, -2.4], [10.0, 3.4, 0.5], [8.6, 3.7, 2.5], [7.0, 4.0, 4.8], [6.2, 4.2, 6.0]],
+            'monat'  => array_map(static function (int $d): array {
+                $aussen = 5.5 + 3.2 * sin($d / 3.6) - $d * 0.12;
+                return [7.4 + 0.55 * (4 - $aussen), min(4.4, max(2.8, 3.45 + 0.09 * $aussen)), $aussen];
+            }, range(1, count($plan['balken']))),
+            'saison' => [[40, 4.6, 14.1], [120, 4.1, 10.2], [210, 3.7, 5.6], [290, 3.4, 2.9], [300, 3.3, 1.4], [240, 3.5, 2.6], [170, 3.9, 6.1], [80, 4.3, 9.8], [25, 4.7, 13.7]]
+        ];
+        $technik = [
+            'tag'    => [14.2, 6, 3, 2.5, 1.42, 18],
+            'woche'  => [88, 37, 19, 2.2, 1.86, 18],
+            'monat'  => [341, 152, 71, 3.4, 2.10, 19],
+            'saison' => [2180, 960, 410, 5.1, 2.31, 18]
+        ];
+        $balken = [];
+        foreach ($plan['balken'] as $i => $b) {
+            [$strom, $az, $aussen] = $reihen[$plan['zeitraum']][$i];
+            $balken[] = ['l' => $b['l'], 'lang' => $b['lang'], 'strom' => $strom, 'waerme' => $strom * $az, 'kaelte' => 0.0, 'aussen' => $aussen];
+        }
+        $saison = $reihen['saison'];
+        $t = $technik[$plan['zeitraum']];
+        return [
+            'balken'   => $balken,
+            'waermeDa' => true,
+            'jaz'      => array_sum(array_map(static fn (array $r): float => $r[0] * $r[1], $saison)) / array_sum(array_column($saison, 0)),
+            'technik'  => ['lauf' => $t[0], 'starts' => $t[1], 'abtau' => $t[2], 'aussen' => $t[3], 'spitze' => $t[4], 'standby' => $t[5]]
+        ];
+    }
+
+    /** Rechnet Summen und Arbeitszahlen. Nur Abschnitte, in denen ausschließlich geheizt wurde, ergeben eine Arbeitszahl. */
+    private function Zusammenfassen(array $plan, array $balken, array $technik, ?float $jaz, bool $waermeDa): array
+    {
+        $rund = static fn (?float $w, int $stellen = 2): ?float => $w === null ? null : round($w, $stellen);
+        $strom = 0.0;
+        $waerme = 0.0;
+        $heizStrom = 0.0;
+        $heizWaerme = 0.0;
+        $stromDa = false;
+        foreach ($balken as &$b) {
+            $b['az'] = null;
+            if ($b['strom'] !== null) {
+                $stromDa = true;
+                $strom += $b['strom'];
+            }
+            if ($b['waerme'] !== null) {
+                $waerme += $b['waerme'];
+            }
+            if ($b['strom'] !== null && $b['waerme'] !== null && $b['waerme'] > 0 && $b['strom'] >= 0.05 && !($b['kaelte'] > 0)) {
+                $b['az'] = round($b['waerme'] / $b['strom'], 1);
+                $heizStrom += $b['strom'];
+                $heizWaerme += $b['waerme'];
+            }
+            // Nur geheizte Abschnitte zeigen den Anteil aus der Luft
+            $b['luft'] = $b['az'] === null ? 0.0 : round(max(0, $b['waerme'] - $b['strom']), 3);
+            $b['strom'] = $rund($b['strom'], 3);
+            $b['waerme'] = $rund($b['waerme'], 3);
+            $b['aussen'] = $rund($b['aussen'], 1);
+            unset($b['kaelte']);
+        }
+        unset($b);
+        return [
+            'zeitraum' => $plan['zeitraum'],
+            'titel'    => $waermeDa ? $plan['titel'] : str_replace('Wärme je', 'Strom je', $plan['titel']),
+            'kurz'     => $plan['kurz'],
+            'balken'   => $balken,
+            'strom'    => $stromDa ? $rund($strom) : null,
+            'waerme'   => $waermeDa ? $rund($waerme) : null,
+            'luft'     => $heizStrom > 0 ? $rund(max(0, $heizWaerme - $heizStrom)) : null,
+            'az'       => $heizStrom >= 0.1 ? $rund($heizWaerme / $heizStrom, 1) : null,
+            'jaz'      => $rund($jaz, 1),
+            'technik'  => array_map(static fn ($w) => $w === null ? null : round((float) $w, 2), $technik)
+        ];
     }
 
     // ---------------------------------------------------------------- Prüfung und Hilfen

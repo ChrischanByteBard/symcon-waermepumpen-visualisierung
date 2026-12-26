@@ -1,6 +1,6 @@
 # Wärmepumpenansicht für IP-Symcon
 
-Kachel mit drei Ansichten: **Haus**, **Ring** und **Räume**. Version 0.1.3, ab IP-Symcon 8.1.
+Kachel mit den Ansichten **Haus**, **Ring**, **Räume** und **Auswertung**. Version 0.2.0, ab IP-Symcon 8.1.
 
 Das Modul zeigt vorhandene Variablen an und schaltet Sollwerte und Flüsterbetrieb über deren Aktion. Es spricht nicht selbst mit Shelly, Faikout oder Onecta.
 
@@ -32,7 +32,7 @@ Alle Felder sind freiwillig. Was fehlt, erscheint als Strich.
 | Außentemperatur | Faikout oder vorhandener Fühler | |
 | Verdichter | Faikout, `comp` | geht vor Wirkleistung |
 | Raumtemperatur, Soll, Ein, Betriebsart | Faikout je Raum | Soll braucht eine Aktion |
-| Wärmemenge | noch offen | in kWh, als Zähler loggen |
+| Wärmemenge | noch offen, eventuell Onecta | in kWh, als Zähler loggen |
 
 Der Schalter *Testbetrieb* muss aus sein, damit echte Werte erscheinen. Fehler wie doppelte Variablen, fehlende Aktionen oder fehlendes Zähler-Logging stehen oben im Formular.
 
@@ -57,6 +57,30 @@ Die Variable *Status* lässt sich loggen und weiterverwenden:
 
 Wärmemenge heute geteilt durch Strom heute, beides aus dem Archiv und höchstens einmal pro Minute gelesen. Wird an einem Tag geheizt und gekühlt, zeigt die Kachel keine Arbeitszahl, weil sich der Strom nicht aufteilen lässt.
 
+## Auswertung
+
+Erreichbar über *Auswertung* oben neben Haus/Ring, auf dem Handy in der Hausansicht über den Knopf in der Leiste unten und in der Ringansicht über das Balkensymbol. Die Werte werden erst berechnet, wenn der Tab sie anfordert, und höchstens einmal pro Minute neu. Solange er offen ist, frischt er alle 5 Minuten auf.
+
+- **Zeiträume:** Tag (je Stunde), letzte 7 Tage, aktueller Monat und Heizperiode (September bis Mai, je Monat).
+- **Kennzahlen:** Strom, Wärme und davon der Anteil aus der Luft, Arbeitszahl des Zeitraums und über alle aufgezeichneten Monate.
+- **Diagramm:** Strom unten, Wärme aus der Luft oben, zusammen die gelieferte Wärme. Beim Darüberfahren oder Antippen erscheinen die Werte des Balkens.
+- **Technik:** Laufzeit und Starts des Verdichters, Abtauvorgänge, Ø Außentemperatur, höchste Leistung und Stand-by-Leistung.
+
+Woher die Werte kommen:
+
+| Wert | Quelle | Voraussetzung |
+|---|---|---|
+| Strom, Wärme | Stromzähler, Wärmemenge Heizen | als Zähler geloggt |
+| Arbeitszahl | Wärme geteilt durch Strom | nur Abschnitte, in denen ausschließlich geheizt wurde |
+| Ø Außentemperatur | Außentemperatur | geloggt (Standard) |
+| Höchste Leistung | Höchstwert der Wirkleistung | geloggt (Standard) |
+| Stand-by | kleinster Stundenmittelwert der Wirkleistung, höchstens über 31 Tage | geloggt (Standard) |
+| Laufzeit, Starts, Abtauvorgänge | eigene Variablen des Moduls | zählen nur im Echtbetrieb |
+
+Für Laufzeit, Starts und Abtauvorgänge legt das Modul drei eigene Variablen an. Beim Ausschalten des Testbetriebs schaltet es für diese drei das Logging als Zähler ein, andere Variablen fasst es nicht an. Gezählt wird ab dann. Fehlen Daten (Status *Keine Daten*), zählt das Modul nichts, damit nach einer Lücke kein falscher Start entsteht; Lücken über 10 Minuten zählen nicht als Laufzeit.
+
+Ohne Wärmezähler zeigt die Auswertung nur Strom und Technik, ohne Arbeitszahl.
+
 ## Bedienung
 
 - Mehrere schnelle Tipps auf + oder − werden zu einem Schaltbefehl zusammengefasst.
@@ -66,9 +90,13 @@ Wärmemenge heute geteilt durch Strom heute, beides aus dem Archiv und höchsten
 
 ## Noch nicht enthalten
 
-Verlauf und Jahresarbeitszahl.
+Kälte in der Auswertung. Gekühlte Abschnitte zählen beim Strom mit, haben aber keine Arbeitszahl.
 
 ## Änderungen
+
+**0.2.0**
+- Neuer Tab *Auswertung* mit Kennzahlen, Diagramm und Technikwerten für Tag, Woche, Monat und Heizperiode, auch für schmale Kacheln.
+- Neue eigene Variablen *Verdichterlaufzeit*, *Verdichterstarts* und *Abtauvorgänge*, im Echtbetrieb als Zähler geloggt.
 
 **0.1.3**
 - Behebt das minutenlange Übernehmen: Die Felder sind jetzt allgemeine Objekt-Auswahlfelder. Variablen-Auswahlfelder ließen die Konsole bei jeder Live-Meldung alle Objekte durchsuchen, was den Browser bei vielen Feldern und Meldungen blockiert hat. Ist keine Variable gewählt, weist das Formular darauf hin.
