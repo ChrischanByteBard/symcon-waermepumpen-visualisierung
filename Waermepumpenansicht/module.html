@@ -20,7 +20,8 @@ body { overflow: hidden; }
 .dampf { animation: wpDampf 3.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .rad, .luft, .dampf { animation: none; } }
 #wp .balken { display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
-#wp .balken.hl { background: #2e3b4a; }
+#wp .saeule { display: flex; flex-direction: column; }
+#wp .saeule.hl { background: #2e3b4a; }
 #wp .tech { width: 100%; border-collapse: separate; border-spacing: 0; }
 #wp .tech th, #wp .tech td { border-bottom: 1px solid #334150; padding: 0; font-weight: 400; }
 #wp .tech tr:last-child th, #wp .tech tr:last-child td { border-bottom: 0; }
@@ -42,7 +43,7 @@ body { overflow: hidden; }
   var aufbau = '';         // Kennung des gezeichneten Aufbaus, damit Animationen bei neuen Werten weiterlaufen
   var offen = {};          // noch nicht bestätigte Sollwerte je Raum
   var U = 1;
-  var ZEITRAEUME = [['tag', 'Tag'], ['woche', 'Woche'], ['monat', 'Monat'], ['saison', 'Heizperiode']];
+  var ZEITRAEUME = [['tag', 'Tag'], ['woche', 'Woche'], ['monat', 'Monat'], ['jahr', 'Jahr']];
   var zeitraum = 'woche';  // gewählter Zeitraum der Auswertung
   var aus = {};            // letzte Auswertung je Zeitraum
   var ausStand = 0;        // zählt eingetroffene Auswertungen, damit neu gezeichnet wird
@@ -67,7 +68,9 @@ body { overflow: hidden; }
       if (d && ansicht === 'auswertung') { zeichnen(); }
       return;
     }
+    var gewechselt = d !== null && d.status !== n.status;
     d = n;
+    if (gewechselt && ansicht === 'auswertung') { anfordern(); }
     if (ansicht === null) {
       var z = gemerkt('wpZeitraum');
       zeitraum = ZEITRAEUME.some(function (e) { return e[0] === z; }) ? z : 'woche';
@@ -313,7 +316,11 @@ body { overflow: hidden; }
   }
 
   // ------------------------------------------------------------ Auswertung
-  var STROM = '#4a9ae6', LUFT = '#e47b3c';
+  var STROM = '#4a9ae6';
+  var ARTEN = {
+    heizen: { name: 'Heizen', menge: 'Wärme', umwelt: 'aus der Luft', farbe: '#e47b3c' },
+    kuehlen: { name: 'Kühlen', menge: 'Kälte', umwelt: 'aus dem Haus', farbe: '#7fd6cf' }
+  };
 
   function zeitraumWahl(t, hoehe, schrift, voll) {
     return '<div style="display:flex;gap:' + u(4) + ';padding:' + u(4) + ';border-radius:' + u(hoehe / 2 + 4) + ';background:' + t.seg + (voll ? '' : ';flex:none') + '">' +
@@ -325,55 +332,89 @@ body { overflow: hidden; }
 
   function quadrat(f, g) { return '<span style="flex:none;width:' + u(g) + ';height:' + u(g) + ';border-radius:' + u(3) + ';background:' + f + '"></span>'; }
 
+  // Betriebsarten im Diagramm: die erste nach oben, bei „beides“ die zweite nach unten
+  function artenVon(a) { return a.modus === 'beides' ? ['heizen', 'kuehlen'] : [a.modus]; }
+
   function skala(a) {
-    var max = 0;
-    a.balken.forEach(function (b) { max = Math.max(max, (b.strom || 0) + (b.luft || 0)); });
-    var stufen = [0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
-    var schritt = stufen[stufen.length - 1];
-    for (var i = 0; i < stufen.length; i++) { if (stufen[i] * 2 >= max) { schritt = stufen[i]; break; } }
-    return schritt;
+    var hoch = artenVon(a).map(function (art) {
+      return a.balken.reduce(function (max, b) { return b[art] ? Math.max(max, b[art].strom + b[art].umwelt) : max; }, 0);
+    });
+    var stufen = [0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+    var erlaubt = hoch.length === 2 ? 4 : 2;
+    for (var i = 0; i < stufen.length; i++) {
+      var teile = hoch.map(function (h) { return Math.max(1, Math.ceil(h / stufen[i] - 1e-9)); });
+      if (teile.reduce(function (x, y) { return x + y; }, 0) <= erlaubt || i === stufen.length - 1) {
+        return { schritt: stufen[i], oben: hoch.length === 2 ? teile[0] : 2, unten: hoch.length === 2 ? teile[1] : 0 };
+      }
+    }
+  }
+
+  // Ein Balkenteil: an der Nulllinie der Strom, außen die Wärme aus der Umwelt
+  function saeule(w, art, teile, sk, nachUnten) {
+    var ganz = teile * sk.schritt, h1 = w && w.strom > 0 ? Math.max(0.8, w.strom / ganz * 100) : 0, h2 = w ? w.umwelt / ganz * 100 : 0;
+    var ecken = nachUnten ? '0 0 ' + u(4) + ' ' + u(4) : u(4) + ' ' + u(4) + ' 0 0';
+    var stueck = function (h, farbe, aussen) { return h > 0 ? '<span style="display:block;flex:none;height:' + h.toFixed(2) + '%;background:' + farbe + (aussen ? ';border-radius:' + ecken : '') + '"></span>' : ''; };
+    var strom = stueck(h1, STROM, h2 === 0), umwelt = stueck(h2, ARTEN[art].farbe, true);
+    return '<span class="balken" style="flex:none;height:' + (teile / (sk.oben + sk.unten) * 100).toFixed(2) + '%;justify-content:' + (nachUnten ? 'flex-start' : 'flex-end') + '">' + (nachUnten ? strom + umwelt : umwelt + strom) + '</span>';
   }
 
   // m: Maße für breit oder schmal
   function diagramm(t, a, m) {
     if (!a) { return '<div class="reihe" style="flex:1;justify-content:center;color:' + t.matt + ';font-size:' + u(m.klein) + '">Lade Auswertung …</div>'; }
-    var n = a.balken.length, schritt = skala(a), oben = schritt * 2, zeigeAz = n <= 12 && a.az !== null;
+    var arten = artenVon(a), n = a.balken.length, sk = skala(a), reihen = sk.oben + sk.unten;
+    var zeigeAz = n <= 12 && arten.length === 1 && a[arten[0]].az !== null;
     var lueckeB = n > 20 ? m.luecke / 3 : m.luecke;
-    var achse = function (w) { return w.toLocaleString('de-DE'); };
     var balken = a.balken.map(function (b, i) {
-      if (b.strom === null) { return '<span style="flex:1 1 0;max-width:' + u(m.balken) + '"></span>'; }
-      var p1 = Math.max(0.8, b.strom / oben * 100), p2 = b.luft / oben * 100;
-      var text = b.lang + ': ' + (b.az !== null ? kwh(b.waerme) + ' kWh Wärme, ' : '') + kwh(b.strom) + ' kWh Strom' + (b.az !== null ? ', Arbeitszahl ' + zahl(b.az) : '');
-      return '<button type="button" class="balken" data-bar="' + i + '" data-tu="bar:' + i + '" aria-label="' + esc(text) + '" style="flex:1 1 0;max-width:' + u(m.balken) + ';height:100%;border-radius:' + u(6) + ' ' + u(6) + ' 0 0">' +
-        (p2 > 0 ? '<span style="display:block;height:' + p2.toFixed(2) + '%;background:' + LUFT + ';border-radius:' + u(4) + ' ' + u(4) + ' 0 0"></span>' : '') +
-        '<span style="display:block;height:' + p1.toFixed(2) + '%;background:' + STROM + (p2 > 0 ? '' : ';border-radius:' + u(4) + ' ' + u(4) + ' 0 0') + '"></span></button>';
+      if (b.heizen === null) { return '<span style="flex:1 1 0;max-width:' + u(m.balken) + '"></span>'; }
+      var text = b.lang + ': ' + werteZeilen(a, b).map(function (z) { return z[0] + ' ' + z[1]; }).join(', ');
+      return '<button type="button" class="saeule" data-bar="' + i + '" data-tu="bar:' + i + '" aria-label="' + esc(text) + '" style="flex:1 1 0;max-width:' + u(m.balken) + ';height:100%;border-radius:' + u(6) + ' ' + u(6) + ' 0 0">' +
+        saeule(b[arten[0]], arten[0], sk.oben, sk, false) + (sk.unten ? saeule(b[arten[1]], arten[1], sk.unten, sk, true) : '') + '</button>';
     }).join('');
     var beschriftung = a.balken.map(function (b) {
-      return '<span style="flex:1 1 0;max-width:' + u(m.balken) + ';display:flex;flex-direction:column;align-items:center;white-space:nowrap;font-size:' + u(m.achse) + ';line-height:1.3"><span style="color:#c9d3dd">' + esc(b.l) + '</span>' + (zeigeAz ? '<span style="color:#9aa9b8">' + (b.az === null ? '&nbsp;' : zahl(b.az)) + '</span>' : '') + '</span>';
+      var az = zeigeAz && b[arten[0]] ? b[arten[0]].az : null;
+      return '<span style="flex:1 1 0;max-width:' + u(m.balken) + ';display:flex;flex-direction:column;align-items:center;white-space:nowrap;font-size:' + u(m.achse) + ';line-height:1.3"><span style="color:#c9d3dd">' + esc(m.schmal && n === 12 ? b.l.charAt(0) : b.l) + '</span>' + (zeigeAz ? '<span style="color:#9aa9b8">' + (az === null ? '&nbsp;' : zahl(az)) + '</span>' : '') + '</span>';
     }).join('');
-    var linie = function (pos, farbe) { return '<div aria-hidden="true" style="position:absolute;left:0;right:0;' + pos + ';border-top:1px solid ' + farbe + '"></div>'; };
+    var gitter = '';
+    for (var z = 0; z <= reihen; z++) {
+      var stufe = sk.oben - z, pos = (z / reihen * 100).toFixed(2) + '%';
+      gitter += '<div aria-hidden="true" style="position:absolute;left:0;right:0;top:' + pos + ';border-top:1px solid ' + (stufe === 0 ? '#5a6c82' : '#334150') + '"></div>';
+      if (stufe !== 0) {
+        gitter += '<div aria-hidden="true" style="position:absolute;left:0;top:' + pos + ';' + (stufe > 0 ? 'margin-top:' + u(4) : 'transform:translateY(-100%);margin-top:-' + u(2)) + ';font-size:' + u(m.achse - 1) + ';line-height:1.2;color:#9aa9b8">' + (Math.abs(stufe) * sk.schritt).toLocaleString('de-DE') + (z === 0 ? (sk.oben * sk.schritt >= 100 ? '<br>' : ' ') + 'kWh' : '') + '</div>';
+      }
+    }
     return '<div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:' + u(6) + '">' +
-      '<div data-plot style="position:relative;flex:1;min-height:0">' + linie('top:0', '#334150') + linie('top:50%', '#2c3947') + linie('bottom:0', '#45556a') +
-      '<div aria-hidden="true" style="position:absolute;left:0;top:' + u(4) + ';font-size:' + u(m.achse - 1) + ';color:#9aa9b8">' + achse(oben) + ' kWh</div>' +
-      '<div aria-hidden="true" style="position:absolute;left:0;top:calc(50% + ' + u(4) + ');font-size:' + u(m.achse - 1) + ';color:#9aa9b8">' + achse(schritt) + '</div>' +
+      '<div data-plot style="position:relative;flex:1;min-height:0">' + gitter +
       '<div style="position:absolute;left:' + u(m.links) + ';right:0;top:0;bottom:0;display:flex;align-items:flex-end;justify-content:space-between;gap:' + u(lueckeB) + '">' + balken + '</div>' +
-      '<div data-tip role="status" style="display:none;position:absolute;top:' + u(6) + ';width:' + u(m.tip) + ';padding:' + u(10) + ' ' + u(12) + ';border-radius:' + u(14) + ';background:#f1f4f7;color:#1d2a38;font-size:' + u(m.klein) + ';line-height:1.45;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.35)"></div></div>' +
+      '<div data-tip role="status" style="display:none;position:absolute;z-index:2;top:' + u(6) + ';width:' + u(m.tip) + ';padding:' + u(10) + ' ' + u(12) + ';border-radius:' + u(14) + ';background:#f1f4f7;color:#1d2a38;font-size:' + u(m.klein) + ';line-height:1.45;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.35)"></div></div>' +
       '<div style="padding-left:' + u(m.links) + ';display:flex;justify-content:space-between;gap:' + u(lueckeB) + '">' + beschriftung + '</div></div>';
+  }
+
+  // Werte eines Balkens als [Name, Wert, Art, hervorgehoben]
+  function werteZeilen(a, b) {
+    var arten = artenVon(a).filter(function (art) { return b[art] && (b[art].strom > 0 || b[art].menge > 0); });
+    if (arten.length === 0) { return [['Strom', '0 kWh', '', false]]; }
+    var zeilen = [];
+    arten.forEach(function (art) {
+      var w = b[art];
+      if (w.az !== null) { zeilen.push([ARTEN[art].menge, kwh(w.menge) + ' kWh', art, false]); }
+      zeilen.push([a.modus === 'beides' ? 'Strom ' + ARTEN[art].name : 'Strom', (w.strom > 0 && w.strom < 0.1 ? w.strom.toFixed(2).replace('.', ',') : kwh(w.strom)) + ' kWh', art, false]);
+      if (w.az !== null) { zeilen.push(['Arbeitszahl', zahl(w.az), art, true]); }
+    });
+    return zeilen;
   }
 
   function tipZeigen(i) {
     var tip = root.querySelector('[data-tip]'), a = aus[zeitraum];
-    root.querySelectorAll('.balken.hl').forEach(function (e) { e.classList.remove('hl'); });
+    root.querySelectorAll('.saeule.hl').forEach(function (e) { e.classList.remove('hl'); });
     tipNr = i;
     if (!tip) { return; }
     var b = a && i >= 0 ? a.balken[i] : null;
-    if (!b || b.strom === null) { tip.style.display = 'none'; return; }
+    if (!b || b.heizen === null) { tip.style.display = 'none'; return; }
     var knopf = root.querySelector('[data-bar="' + i + '"]');
     if (knopf) { knopf.classList.add('hl'); }
-    var zeile = function (name, wert, stark) { return '<div style="display:flex;justify-content:space-between;gap:12px"><span>' + name + '</span><span' + (stark ? ' style="font-weight:600"' : '') + '>' + wert + '</span></div>'; };
+    var zeile = function (name, wert, stark) { return '<div style="display:flex;justify-content:space-between;gap:10px;white-space:nowrap"><span>' + name + '</span><span' + (stark ? ' style="font-weight:600"' : '') + '>' + wert + '</span></div>'; };
     tip.innerHTML = '<div style="font-weight:600;margin-bottom:4px">' + esc(b.lang) + '</div>' +
-      (b.az !== null ? zeile('Wärme', kwh(b.waerme) + ' kWh') : '') + zeile('Strom', kwh(b.strom) + ' kWh') +
-      (b.az !== null ? zeile('Arbeitszahl', zahl(b.az), true) : '') + (b.aussen !== null ? '<div style="color:#4a5a6a">' + zeile('draußen', grad(b.aussen)) + '</div>' : '');
+      werteZeilen(a, b).map(function (z, k, alle) { return (k > 0 && alle[k - 1][2] !== z[2] ? '<div style="border-top:1px solid #c9d3dd;margin:4px 0"></div>' : '') + zeile(z[0], z[1], z[3]); }).join('') + (b.aussen !== null ? '<div style="color:#4a5a6a">' + zeile('draußen', grad(b.aussen)) + '</div>' : '');
     tip.style.display = 'block';
     var plot = tip.parentNode, rand = knopf ? knopf.offsetLeft + knopf.offsetWidth / 2 + knopf.parentNode.offsetLeft : 0;
     tip.style.left = Math.max(0, Math.min(plot.clientWidth - tip.offsetWidth, rand - tip.offsetWidth / 2)) + 'px';
@@ -384,6 +425,28 @@ body { overflow: hidden; }
       '<div class="reihe" style="gap:' + u(8) + ';font-size:' + u(m.kTitel) + ';font-weight:500;color:' + t.matt + '">' + vorn + titel + '</div>' +
       '<div style="font-size:' + u(m.kWert) + ';font-weight:500;line-height:1">' + wert + (einheit && wert !== '–' ? '<span style="font-size:' + u(m.kWert / 2) + ';margin-left:' + u(5) + '">' + einheit + '</span>' : '') + '</div>' +
       (unten ? '<div class="reihe" style="gap:' + u(7) + ';font-size:' + u(m.klein) + ';color:' + t.matt + '">' + unten + '</div>' : '') + '</div>';
+  }
+
+  // Kennzahl mit zwei Werten nebeneinander, wenn im Zeitraum geheizt und gekühlt wurde
+  function kennzahlDoppelt(t, titel, werte, einheit, vorn, m) {
+    return '<div style="background:' + t.kachel + ';border-radius:' + u(m.rund) + ';padding:' + u(m.kPad) + ';display:flex;flex-direction:column;justify-content:space-between;gap:' + u(4) + ';min-width:0">' +
+      '<div class="reihe" style="gap:' + u(8) + ';font-size:' + u(m.kTitel) + ';font-weight:500;color:' + t.matt + '">' + vorn + titel + '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:' + u(10) + '">' + ['heizen', 'kuehlen'].map(function (art, i) {
+        return '<div style="white-space:nowrap"><div style="font-size:' + u(28) + ';font-weight:500;line-height:1.15">' + werte[i] + (einheit && werte[i] !== '–' ? '<span style="font-size:' + u(15) + ';margin-left:' + u(4) + '">' + einheit + '</span>' : '') + '</div>' +
+          '<div class="reihe" style="gap:' + u(7) + ';font-size:' + u(m.klein) + ';color:' + t.matt + '">' + quadrat(ARTEN[art].farbe, 10) + ARTEN[art].name + '</div></div>';
+      }).join('') + '</div></div>';
+  }
+
+  // Dasselbe für schmale Kacheln als kleine Tabelle
+  function kennzahlTabelle(t, a, m) {
+    var h = a.heizen, k = a.kuehlen;
+    var reihen = [['Strom', kwh(h.strom) + ' kWh', kwh(k.strom) + ' kWh']];
+    if (h.menge !== null || k.menge !== null) {
+      reihen.push(['Wärme / Kälte', kwh(h.menge) + (h.menge === null ? '' : ' kWh'), kwh(k.menge) + (k.menge === null ? '' : ' kWh')], ['Arbeitszahl', zahl(h.az), zahl(k.az)]);
+    }
+    var kopfzelle = function (art) { return '<th scope="col" style="height:' + u(32) + ';text-align:right;color:' + t.matt + '"><span style="display:inline-flex;align-items:center;gap:' + u(6) + '">' + quadrat(ARTEN[art].farbe, 10) + ARTEN[art].name + '</span></th>'; };
+    return '<div style="background:' + t.kachel + ';border-radius:' + u(20) + ';padding:' + u(6) + ' ' + u(16) + '"><table class="tech" style="font-size:' + u(m.tSchrift) + ';color:' + t.ink + '"><thead><tr><td></td>' + kopfzelle('heizen') + kopfzelle('kuehlen') + '</tr></thead><tbody>' +
+      reihen.map(function (r) { return '<tr><th scope="row" style="height:' + u(m.tZeile) + ';text-align:left;color:' + t.matt + '">' + r[0] + '</th><td style="text-align:right;font-weight:500">' + r[1] + '</td><td style="text-align:right;font-weight:500">' + r[2] + '</td></tr>'; }).join('') + '</tbody></table></div>';
   }
 
   function technik(t, a, m) {
@@ -402,20 +465,39 @@ body { overflow: hidden; }
     }).join('') + '</tbody></table>';
   }
 
+  function kennzahlen(t, a, m) {
+    if (a && a.modus === 'beides') {
+      var h = a.heizen, k = a.kuehlen;
+      return [
+        kennzahlDoppelt(t, 'Strom, gesamt ' + kwh(a.strom) + ' kWh', [kwh(h.strom), kwh(k.strom)], 'kWh', quadrat(STROM, 12), m),
+        kennzahlDoppelt(t, h.menge === null && k.menge === null ? 'Wärme und Kälte, kein Zähler' : 'Wärme und Kälte, laut Daikin', [kwh(h.menge), kwh(k.menge)], 'kWh', '', m),
+        kennzahlDoppelt(t, 'Arbeitszahl', [zahl(h.az), zahl(k.az)], '', '', m)
+      ];
+    }
+    var art = a ? a.modus : 'heizen', w = a ? a[art] : {}, kuehl = art === 'kuehlen', ohne = a && w.menge === null;
+    var umwelt = kuehl ? 'aus dem Haus geholt' : 'davon ' + kwh(w.umwelt) + ' kWh aus der Luft';
+    return [
+      kennzahl(t, 'Strom', a ? kwh(a.strom) : '–', 'kWh', m.schmal ? '' : kuehl ? 'zum Kühlen, gemessen' : 'vom Außengerät, gemessen', quadrat(STROM, 12), m),
+      kennzahl(t, ARTEN[art].menge + (m.schmal || ohne ? '' : ', laut Daikin'), kwh(w.menge), 'kWh', m.schmal ? '' : ohne ? 'kein ' + ARTEN[art].menge + 'zähler eingetragen' : quadrat(ARTEN[art].farbe, 10) + umwelt, '', m),
+      kennzahl(t, 'Arbeitszahl' + (kuehl && !m.schmal ? ' Kühlen' : ''), zahl(w.az), '', m.schmal ? '' : 'insgesamt ' + zahl(w.gesamt), '', m)
+    ];
+  }
+
   function auswertungTeile(t, m) {
-    var a = aus[zeitraum] || null;
-    var ohneWaerme = a && a.waerme === null;
-    var legende = '<span class="reihe" style="gap:' + u(8) + ';font-size:' + u(m.klein) + ';color:' + t.matt + '">' + quadrat(STROM, 12) + 'Strom</span>' + (ohneWaerme ? '' : '<span class="reihe" style="gap:' + u(8) + ';font-size:' + u(m.klein) + ';color:' + t.matt + '">' + quadrat(LUFT, 12) + 'aus der Luft</span>');
+    var a = aus[zeitraum] || null, beides = a && a.modus === 'beides', w = a && !beides ? a[a.modus] : null;
+    var eintrag = function (farbe, text) { return '<span class="reihe" style="gap:' + u(8) + ';font-size:' + u(m.klein) + ';color:' + t.matt + '">' + quadrat(farbe, 12) + text + '</span>'; };
+    var legende = eintrag(STROM, 'Strom') + (a ? artenVon(a) : ['heizen']).filter(function (art) { return !a || a[art].menge !== null; }).map(function (art) { return eintrag(ARTEN[art].farbe, ARTEN[art].umwelt); }).join('');
+    // Ohne Wärme und Kälte sagt nur die Richtung, was Heizen und was Kühlen ist
+    var nurStrom = beides && a.heizen.menge === null && a.kuehlen.menge === null;
+    if (beides) { legende = '<span style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:' + u(4) + ' ' + u(16) + '">' + legende + (nurStrom ? '<span style="font-size:' + u(m.klein) + ';color:' + t.matt + '">oben Heizen, unten Kühlen</span>' : '') + '</span>'; }
     return {
-      kennzahlen: [
-        kennzahl(t, 'Strom', a ? kwh(a.strom) : '–', 'kWh', m.schmal ? '' : 'vom Außengerät, gemessen', quadrat(STROM, 12), m),
-        kennzahl(t, m.schmal ? 'Wärme' : 'Wärme, laut Daikin', a ? kwh(a.waerme) : '–', 'kWh', m.schmal ? '' : (ohneWaerme ? 'kein Wärmezähler eingetragen' : quadrat(LUFT, 10) + 'davon ' + (a && a.luft !== null ? kwh(a.luft) : '–') + ' kWh aus der Luft'), '', m),
-        kennzahl(t, 'Arbeitszahl', a ? zahl(a.az) : '–', '', m.schmal ? '' : 'insgesamt ' + (a ? zahl(a.jaz) : '–'), '', m)
-      ],
-      hinweis: m.schmal && a ? (ohneWaerme ? 'Kein Wärmezähler eingetragen' : 'davon ' + kwh(a.luft) + ' kWh aus der Luft, Arbeitszahl insgesamt ' + zahl(a.jaz)) : '',
-      diagrammKopf: '<div class="reihe" style="gap:' + u(16) + ';flex-wrap:wrap"><span style="flex:1;font-size:' + u(m.titel) + ';font-weight:500;min-width:0">' + esc(a ? a.titel : '') + '</span>' + legende + '</div>',
+      beides: beides,
+      kennzahlen: beides && m.schmal ? kennzahlTabelle(t, a, m) : kennzahlen(t, a, m).join(''),
+      hinweis: !m.schmal || !w ? '' : w.menge === null ? 'Kein ' + ARTEN[a.modus].menge + 'zähler eingetragen'
+        : (a.modus === 'kuehlen' ? 'Strom zum Kühlen, ' : 'davon ' + kwh(w.umwelt) + ' kWh aus der Luft, ') + 'Arbeitszahl insgesamt ' + zahl(w.gesamt),
+      diagrammKopf: '<div class="reihe" style="gap:' + u(4) + ' ' + u(16) + ';flex-wrap:wrap"><span style="flex:1;font-size:' + u(m.titel) + ';font-weight:500;min-width:0">' + esc(a ? a.titel + (m.schmal ? '' : ', ' + a.kurz) : '') + '</span>' + legende + '</div>',
       diagramm: diagramm(t, a, m),
-      technikKopf: '<div style="font-size:' + u(m.titel) + ';font-weight:500">Technik, ' + esc(a ? a.kurz : '') + '</div>',
+      technikKopf: '<div style="font-size:' + u(m.titel) + ';font-weight:500">Technik' + (a ? ', ' + esc(a.kurz) : '') + '</div>',
       technik: technik(t, a, m)
     };
   }
@@ -425,19 +507,19 @@ body { overflow: hidden; }
     var x = auswertungTeile(t, m), kachelStil = 'background:' + t.kachel + ';border-radius:' + u(24) + ';min-height:0;display:flex;flex-direction:column';
     return '<div class="b" style="width:' + u(1024) + ';height:' + u(680) + ';padding:' + u(28) + ' ' + u(32) + ' ' + u(32) + ';display:flex;flex-direction:column;gap:' + u(20) + '">' +
       '<div class="reihe" style="justify-content:space-between;gap:' + u(20) + '">' + kopf(t, 'Auswertung') + zeitraumWahl(t, 44, 17, false) + '</div>' +
-      '<div style="height:' + u(128) + ';display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:' + u(20) + '">' + x.kennzahlen.join('') + '</div>' +
+      '<div style="height:' + u(128) + ';display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:' + u(20) + '">' + x.kennzahlen + '</div>' +
       '<div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:' + u(20) + '">' +
       '<div style="' + kachelStil + ';padding:' + u(20) + ' ' + u(24) + ' ' + u(18) + ';gap:' + u(12) + '">' + x.diagrammKopf + x.diagramm + '</div>' +
       '<div style="' + kachelStil + ';padding:' + u(20) + ' ' + u(24) + ' ' + u(16) + ';gap:' + u(6) + '">' + x.technikKopf + x.technik + '</div></div></div>';
   }
 
   function auswertungSchmal(t) {
-    var m = { schmal: true, klein: 13, achse: 12, links: 40, luecke: 6, balken: 36, tip: 172, rund: 18, kPad: 12, kTitel: 13, kWert: 22, titel: 16, tSchrift: 15, tZeile: 40 };
+    var m = { schmal: true, klein: 13, achse: 12, links: 40, luecke: 6, balken: 36, tip: 190, rund: 18, kPad: 12, kTitel: 13, kWert: 22, titel: 16, tSchrift: 15, tZeile: 40 };
     var x = auswertungTeile(t, m), kachelStil = 'background:' + t.kachel + ';border-radius:' + u(20) + ';padding:' + u(14) + ' ' + u(16) + ';display:flex;flex-direction:column;gap:' + u(10);
     return '<div class="b" style="width:' + u(390) + ';padding:' + u(14) + ' ' + u(16) + ' ' + u(20) + ';display:flex;flex-direction:column;gap:' + u(12) + '">' + kopf(t, 'Auswertung') + zeitraumWahl(t, 38, 13, true) +
-      '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:' + u(10) + '">' + x.kennzahlen.join('') + '</div>' +
+      (x.beides ? x.kennzahlen : '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:' + u(10) + '">' + x.kennzahlen + '</div>') +
       (x.hinweis ? '<div style="font-size:' + u(13) + ';color:' + t.matt + ';margin-top:-' + u(2) + '">' + x.hinweis + '</div>' : '') +
-      '<div style="' + kachelStil + ';height:' + u(270) + '">' + x.diagrammKopf + x.diagramm + '</div>' +
+      '<div style="' + kachelStil + ';height:' + u(x.beides ? 340 : 270) + '">' + x.diagrammKopf + x.diagramm + '</div>' +
       '<div style="' + kachelStil + '">' + x.technikKopf + x.technik + '</div></div>';
   }
 
