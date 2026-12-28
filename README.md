@@ -1,6 +1,6 @@
 # Wärmepumpenansicht für IP-Symcon
 
-Kachel mit den Ansichten **Haus**, **Ring**, **Räume** und **Auswertung**. Version 0.3.0, ab IP-Symcon 8.1.
+Kachel mit den Ansichten **Haus**, **Ring**, **Räume** und **Auswertung**. Version 0.3.1, ab IP-Symcon 8.1.
 
 Das Modul zeigt vorhandene Variablen an und schaltet Sollwerte und Flüsterbetrieb über deren Aktion. Es spricht nicht selbst mit Shelly, Faikout oder Onecta.
 
@@ -59,7 +59,7 @@ Wärmemenge heute geteilt durch Strom heute, beides aus dem Archiv und höchsten
 
 ## Auswertung
 
-Erreichbar über *Auswertung* oben neben Haus/Ring, auf dem Handy in der Hausansicht über den Knopf in der Leiste unten und in der Ringansicht über das Balkensymbol. Die Werte werden erst berechnet, wenn der Tab sie anfordert, und höchstens einmal pro Minute neu. Solange er offen ist, frischt er alle 5 Minuten auf.
+Erreichbar über den Knopf *Auswertung* unten rechts, auf dem Handy in der Ringansicht über das Balkensymbol oben. Die Werte werden erst berechnet, wenn der Tab sie anfordert, und höchstens einmal pro Minute neu. Solange er offen ist, frischt er alle 5 Minuten auf.
 
 - **Zeiträume:** Tag (je Stunde), letzte 7 Tage, aktueller Monat und letzte 12 Monate.
 - **Kennzahlen:** Strom, Wärme oder Kälte und Arbeitszahl. Wurde im Zeitraum geheizt und gekühlt, stehen beide Werte nebeneinander.
@@ -93,6 +93,10 @@ Ohne Wärme- und Kältezähler zeigt die Auswertung nur Strom und Technik, den S
 - Ins Log kommen nur Fehler.
 
 ## Änderungen
+
+**0.3.1**
+- Die Überschrift erscheint jetzt auch auf dem Handy, in der Haus- und in der Ringansicht. Nur in sehr flachen Kacheln entfällt sie.
+- Der Knopf *Auswertung* sitzt auch in breiten Kacheln unten: in der Hausansicht im dunklen Banner, in der Ringansicht an derselben Stelle.
 
 **0.3.0**
 - Auswertung auch für das Kühlen: Strom, Kälte und Arbeitszahl getrennt vom Heizen.
