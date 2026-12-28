@@ -32,6 +32,17 @@ class Waermepumpenansicht extends IPSModuleStrict
 
     private const RAUM_VARIABLEN = ['Ist', 'Soll', 'Ein', 'Modus', 'Tauscher'];
 
+    /** Plätze im Haus, erster Buchstabe Etage, zweiter Seite */
+    private const PLAETZE = ['ol' => 'oben links', 'or' => 'oben rechts', 'ul' => 'unten links', 'ur' => 'unten rechts'];
+
+    /** Voreinstellung der Räume: Name, aktiv, Platz */
+    private const RAEUME = [
+        ['Wohnen', true, 'ol'],
+        ['Küche', true, 'ul'],
+        ['Schlafzimmer', true, 'ur'],
+        ['Büro', false, 'or']
+    ];
+
     private const ZEITRAEUME = ['tag', 'woche', 'monat', 'jahr'];
     private const ZAEHLER = ['Laufzeit', 'Starts', 'Abtauvorgaenge', 'StromKuehlen'];
     private const TAGE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -58,8 +69,10 @@ class Waermepumpenansicht extends IPSModuleStrict
         $this->RegisterPropertyBoolean('Ueberschrift', true);
         $this->RegisterPropertyString('Startansicht', 'haus');
 
-        foreach (['Wohnen', 'Küche', 'Schlafzimmer'] as $i => $name) {
+        foreach (self::RAEUME as $i => [$name, $aktiv, $platz]) {
+            $this->RegisterPropertyBoolean('Raum' . $i . 'Aktiv', $aktiv);
             $this->RegisterPropertyString('Raum' . $i . 'Name', $name);
+            $this->RegisterPropertyString('Raum' . $i . 'Platz', $platz);
             foreach (self::RAUM_VARIABLEN as $feld) {
                 $this->RegisterPropertyInteger('Raum' . $i . $feld, 0);
             }
@@ -233,7 +246,7 @@ class Waermepumpenansicht extends IPSModuleStrict
             return;
         }
 
-        if (preg_match('/^Soll([0-2])$/', $Ident, $treffer) === 1) {
+        if (preg_match('/^Soll(\d)$/', $Ident, $treffer) === 1 && in_array((int) $treffer[1], $this->AktiveRaeume(), true)) {
             $raum = (int) $treffer[1];
             $wert = (float) $Value;
             if ($wert < $this->ReadPropertyFloat('SollMin') || $wert > $this->ReadPropertyFloat('SollMax')) {
@@ -279,9 +292,17 @@ class Waermepumpenansicht extends IPSModuleStrict
         ]];
         $elemente[] = ['type' => 'CheckBox', 'name' => 'Ueberschrift', 'caption' => 'Überschrift „Wärmepumpe“ in der Kachel anzeigen'];
 
-        foreach (['oben im Haus', 'unten links', 'unten rechts'] as $i => $lage) {
+        $plaetze = [];
+        foreach (self::PLAETZE as $wert => $text) {
+            $plaetze[] = ['caption' => $text, 'value' => $wert];
+        }
+        foreach (array_keys(self::RAEUME) as $i) {
+            $lage = $this->ReadPropertyBoolean('Raum' . $i . 'Aktiv') ? self::PLAETZE[$this->ReadPropertyString('Raum' . $i . 'Platz')] ?? '' : 'nicht aktiv';
             $elemente[] = ['type' => 'ExpansionPanel', 'caption' => 'Raum ' . ($i + 1) . ': ' . $this->ReadPropertyString('Raum' . $i . 'Name') . ' (' . $lage . ')', 'items' => [
+                ['type' => 'CheckBox', 'name' => 'Raum' . $i . 'Aktiv', 'caption' => 'Raum anzeigen'],
                 ['type' => 'ValidationTextBox', 'name' => 'Raum' . $i . 'Name', 'caption' => 'Name'],
+                ['type' => 'Select', 'name' => 'Raum' . $i . 'Platz', 'caption' => 'Position im Haus', 'options' => $plaetze],
+                ['type' => 'Label', 'caption' => 'Ist ein Raum auf seiner Etage allein, füllt er sie ganz aus.'],
                 $variable('Raum' . $i . 'Ist', 'Raumtemperatur'),
                 $variable('Raum' . $i . 'Soll', 'Solltemperatur (mit Aktion)'),
                 $variable('Raum' . $i . 'Ein', 'Innengerät eingeschaltet'),
@@ -357,9 +378,11 @@ class Waermepumpenansicht extends IPSModuleStrict
     private function Echtdaten(): array
     {
         $raeume = [];
-        for ($i = 0; $i < 3; $i++) {
+        foreach ($this->Plaetze() as $i => $platz) {
             $sollID = $this->ReadPropertyInteger('Raum' . $i . 'Soll');
             $raeume[] = [
+                'nr'       => $i,
+                'platz'    => $platz,
                 'name'     => $this->ReadPropertyString('Raum' . $i . 'Name'),
                 'ist'      => $this->Zahl('Raum' . $i . 'Ist'),
                 'soll'     => $this->Zahl('Raum' . $i . 'Soll'),
@@ -405,21 +428,23 @@ class Waermepumpenansicht extends IPSModuleStrict
     private function Testdaten(): array
     {
         $szenen = [
-            self::HEIZEN      => [2.5, [21.1, 21.3, 18.1], [21.0, 21.5, 18.0]],
-            self::KUEHLEN     => [29.5, [23.6, 24.2, 21.4], [23.5, 24.0, 21.0]],
-            self::ABTAUEN     => [0.8, [20.9, 21.2, 18.0], [21.0, 21.5, 18.0]],
-            self::STANDBY     => [12.5, [21.6, 21.8, 18.9], [21.0, 21.5, 18.0]],
-            self::STOERUNG    => [2.5, [19.4, 19.7, 17.2], [21.0, 21.5, 18.0]],
-            self::LAEUFT      => [2.5, [21.1, 21.3, 18.1], [21.0, 21.5, 18.0]],
-            self::KEINE_DATEN => [null, [null, null, null], [null, null, null]]
+            self::HEIZEN      => [2.5, [21.1, 21.3, 18.1, 20.6], [21.0, 21.5, 18.0, 20.5]],
+            self::KUEHLEN     => [29.5, [23.6, 24.2, 21.4, 24.4], [23.5, 24.0, 21.0, 24.0]],
+            self::ABTAUEN     => [0.8, [20.9, 21.2, 18.0, 20.4], [21.0, 21.5, 18.0, 20.5]],
+            self::STANDBY     => [12.5, [21.6, 21.8, 18.9, 21.2], [21.0, 21.5, 18.0, 20.5]],
+            self::STOERUNG    => [2.5, [19.4, 19.7, 17.2, 18.8], [21.0, 21.5, 18.0, 20.5]],
+            self::LAEUFT      => [2.5, [21.1, 21.3, 18.1, 20.6], [21.0, 21.5, 18.0, 20.5]],
+            self::KEINE_DATEN => [null, [null, null, null, null], [null, null, null, null]]
         ];
         $status = $this->GetValue('Status');
         [$aussen, $ist, $soll] = $szenen[$status] ?? $szenen[self::HEIZEN];
         $gemerkt = json_decode($this->ReadAttributeString('TestSoll'), true);
 
         $raeume = [];
-        for ($i = 0; $i < 3; $i++) {
+        foreach ($this->Plaetze() as $i => $platz) {
             $raeume[] = [
+                'nr'        => $i,
+                'platz'     => $platz,
                 'name'      => $this->ReadPropertyString('Raum' . $i . 'Name'),
                 'ist'       => $ist[$i],
                 'soll'      => $gemerkt[(string) $i] ?? $soll[$i],
@@ -479,7 +504,7 @@ class Waermepumpenansicht extends IPSModuleStrict
                         return 'Wärmepumpe pausiert gerade';
                     }
                 }
-                return 'Alle Räume sind warm genug';
+                return count($raeume) > 0 ? 'Alle Räume sind warm genug' : 'Wärmepumpe pausiert gerade';
         }
         if ($az !== null) {
             return $kuehlen
@@ -528,7 +553,7 @@ class Waermepumpenansicht extends IPSModuleStrict
         $heizen = false;
         $kuehlen = false;
         $tauscherKalt = false;
-        for ($i = 0; $i < 3; $i++) {
+        foreach ($this->AktiveRaeume() as $i) {
             $ein = $this->ReadPropertyInteger('Raum' . $i . 'Ein');
             $modus = $this->ReadPropertyInteger('Raum' . $i . 'Modus');
             if (!$this->Existiert($modus) || ($this->Existiert($ein) && !GetValue($ein))) {
@@ -990,12 +1015,21 @@ class Waermepumpenansicht extends IPSModuleStrict
         if ($this->ReadPropertyFloat('SollMin') >= $this->ReadPropertyFloat('SollMax')) {
             $fehler[] = 'Der kleinste Sollwert muss unter dem größten liegen.';
         }
+        $belegt = [];
+        foreach ($this->AktiveRaeume() as $i) {
+            $platz = $this->ReadPropertyString('Raum' . $i . 'Platz');
+            $name = $this->ReadPropertyString('Raum' . $i . 'Name');
+            if (isset($belegt[$platz])) {
+                $fehler[] = $name . ' und ' . $belegt[$platz] . ' haben dieselbe Position (' . (self::PLAETZE[$platz] ?? $platz) . '). ' . $name . ' steht deshalb auf einem freien Platz.';
+            }
+            $belegt[$platz] ??= $name;
+        }
         if ($this->ReadPropertyBoolean('Testbetrieb')) {
             return $fehler;
         }
 
         $felder = self::ANLAGEN_VARIABLEN;
-        for ($i = 0; $i < 3; $i++) {
+        foreach ($this->AktiveRaeume() as $i) {
             foreach (self::RAUM_VARIABLEN as $feld) {
                 $felder['Raum' . $i . $feld] = $this->ReadPropertyString('Raum' . $i . 'Name') . ' ' . $feld;
             }
@@ -1033,13 +1067,46 @@ class Waermepumpenansicht extends IPSModuleStrict
     }
 
     /** @return int[] */
+    /** @return int[] Nummern der angezeigten Räume */
+    private function AktiveRaeume(): array
+    {
+        return array_values(array_filter(array_keys(self::RAEUME), fn (int $i): bool => $this->ReadPropertyBoolean('Raum' . $i . 'Aktiv')));
+    }
+
+    /**
+     * Platz im Haus je angezeigtem Raum. Ist ein Platz doppelt vergeben, bekommt der spätere Raum
+     * einen freien, zuerst auf derselben Etage.
+     *
+     * @return array<int, string>
+     */
+    private function Plaetze(): array
+    {
+        $plaetze = [];
+        $offen = [];
+        foreach ($this->AktiveRaeume() as $i) {
+            $wunsch = $this->ReadPropertyString('Raum' . $i . 'Platz');
+            if (isset(self::PLAETZE[$wunsch]) && !in_array($wunsch, $plaetze, true)) {
+                $plaetze[$i] = $wunsch;
+            } else {
+                $offen[$i] = $wunsch;
+            }
+        }
+        foreach ($offen as $i => $wunsch) {
+            $frei = array_values(array_diff(array_keys(self::PLAETZE), $plaetze));
+            $etage = array_values(array_filter($frei, static fn (string $p): bool => $p[0] === substr($wunsch, 0, 1)));
+            $plaetze[$i] = $etage[0] ?? $frei[0];
+        }
+        ksort($plaetze);
+        return $plaetze;
+    }
+
     private function VerknuepfteVariablen(): array
     {
         $ids = [];
         foreach (array_keys(self::ANLAGEN_VARIABLEN) as $feld) {
             $ids[] = $this->ReadPropertyInteger($feld);
         }
-        for ($i = 0; $i < 3; $i++) {
+        foreach ($this->AktiveRaeume() as $i) {
             foreach (self::RAUM_VARIABLEN as $feld) {
                 $ids[] = $this->ReadPropertyInteger('Raum' . $i . $feld);
             }

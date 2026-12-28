@@ -1,6 +1,6 @@
 # Wärmepumpenansicht für IP-Symcon
 
-Kachel mit den Ansichten **Haus**, **Ring**, **Räume** und **Auswertung**. Version 0.3.1, ab IP-Symcon 8.1.
+Kachel mit den Ansichten **Haus**, **Ring**, **Räume** und **Auswertung**. Version 0.4.0, ab IP-Symcon 8.1.
 
 Das Modul zeigt vorhandene Variablen an und schaltet Sollwerte und Flüsterbetrieb über deren Aktion. Es spricht nicht selbst mit Shelly, Faikout oder Onecta.
 
@@ -36,6 +36,15 @@ Alle Felder sind freiwillig. Was fehlt, erscheint als Strich.
 
 Der Schalter *Testbetrieb* muss aus sein, damit echte Werte erscheinen. Fehler wie doppelte Variablen, fehlende Aktionen oder fehlendes Zähler-Logging stehen oben im Formular.
 
+## Räume
+
+Bis zu vier Innengeräte lassen sich anzeigen. Je Raum gibt es im Formular:
+
+- **Raum anzeigen:** Abgeschaltete Räume verschwinden aus allen Ansichten und zählen nicht für den Status. Ihre Einstellungen bleiben gespeichert.
+- **Position im Haus:** oben oder unten, jeweils links oder rechts. Ist ein Raum auf seiner Etage allein, füllt er sie ganz aus. Eine Etage ohne Raum bleibt grau.
+
+Haben zwei Räume dieselbe Position, zeigt die Kachel den zweiten auf einem freien Platz, und das Formular weist darauf hin. Voreingestellt sind drei Räume, der vierte ist aus.
+
 ## So entsteht der Status
 
 Der erste zutreffende Punkt gilt:
@@ -59,7 +68,7 @@ Wärmemenge heute geteilt durch Strom heute, beides aus dem Archiv und höchsten
 
 ## Auswertung
 
-Erreichbar über den Knopf *Auswertung* unten rechts, auf dem Handy in der Ringansicht über das Balkensymbol oben. Die Werte werden erst berechnet, wenn der Tab sie anfordert, und höchstens einmal pro Minute neu. Solange er offen ist, frischt er alle 5 Minuten auf.
+Erreichbar in der Hausansicht über den Knopf *Auswertung* unten rechts, in der Ringansicht über das Balkensymbol neben dem Umschalter. Die Werte werden erst berechnet, wenn der Tab sie anfordert, und höchstens einmal pro Minute neu. Solange er offen ist, frischt er alle 5 Minuten auf.
 
 - **Zeiträume:** Tag (je Stunde), letzte 7 Tage, aktueller Monat und letzte 12 Monate.
 - **Kennzahlen:** Strom, Wärme oder Kälte und Arbeitszahl. Wurde im Zeitraum geheizt und gekühlt, stehen beide Werte nebeneinander.
@@ -94,9 +103,13 @@ Ohne Wärme- und Kältezähler zeigt die Auswertung nur Strom und Technik, den S
 
 ## Änderungen
 
+**0.4.0**
+- Bis zu vier Räume, einzeln abschaltbar und mit wählbarer Position im Haus. Bestehende Einrichtungen bleiben unverändert.
+- Die Ringansicht zeigt auf allen Geräten das Balkensymbol für die Auswertung.
+
 **0.3.1**
 - Die Überschrift erscheint jetzt auch auf dem Handy, in der Haus- und in der Ringansicht. Nur in sehr flachen Kacheln entfällt sie.
-- Der Knopf *Auswertung* sitzt auch in breiten Kacheln unten: in der Hausansicht im dunklen Banner, in der Ringansicht an derselben Stelle.
+- Der Knopf *Auswertung* sitzt in der Hausansicht auch in breiten Kacheln unten im dunklen Banner.
 
 **0.3.0**
 - Auswertung auch für das Kühlen: Strom, Kälte und Arbeitszahl getrennt vom Heizen.
